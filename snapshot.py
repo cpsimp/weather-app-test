@@ -22,6 +22,7 @@ def main():
     out, errs = {r: {} for r in C.REG}, []
     with ThreadPoolExecutor(4) as ex:
         for reg, mk, m, err in ex.map(one, [(r, mk, start) for r in C.REG for mk in C.MODELS]):
+            print(reg, mk, "ok" if m else err, flush=True)
             if m:
                 out[reg][mk] = m
             else:
@@ -31,11 +32,12 @@ def main():
     (C.DATA / "snapshots" / f"{name}.json").write_text(json.dumps(snap))
     for old in C.list_snaps()[:-KEEP]:
         (C.DATA / "snapshots" / f"{old}.json").unlink()
-    for r in C.REG:
+    missing = [r for r in C.REG if not (C.DATA / "normals" / (r.replace(" ", "_") + ".json")).exists()]
+    if missing:  # one region per run keeps the heavy archive API calls small
         try:
-            C.fetch_norm(r)
+            C.fetch_norm(missing[0])
         except Exception as e:
-            errs.append(f"norm {r}: {e}")
+            errs.append(f"norm {missing[0]}: {e}")
     alerts = C.rev_alerts(snap, C.load_snap(prev_names[-1])) if prev_names else []
     (C.DATA / "alerts.json").write_text(json.dumps(dict(run=snap["run"], alerts=alerts)))
     body = Path("alert_body.md")
@@ -48,3 +50,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
