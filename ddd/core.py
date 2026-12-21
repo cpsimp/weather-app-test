@@ -1,9 +1,11 @@
 """Shared data layer: Open-Meteo models, normals, NWS events, CPC indices, snapshots."""
 from __future__ import annotations
-import datetime as dt, io, json, os, time
+import datetime as dt, io, json, os, time, warnings
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd, requests
+
+warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 TZ = "America/New_York"
@@ -49,7 +51,7 @@ def get(url, params, tries=3):
     err = None
     for i in range(tries):
         try:
-            r = requests.get(url, params=params, headers=UA, timeout=45)
+            r = requests.get(url, params=params, headers=UA, timeout=30)
             j = r.json()
             f = j[0] if isinstance(j, list) and j else j
             if isinstance(f, dict) and f.get("error"):
