@@ -1,0 +1,27 @@
+name: model-snapshot
+on:
+  schedule:
+    - cron: "0 2,8,14,20 * * *"   # UTC, after the 00Z/12Z model suites
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+jobs:
+  snap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: python snapshot.py
+        env: { ALERT_THR: "10" }
+      - name: Commit data
+        run: |
+          git config user.name "ddd-bot"; git config user.email "bot@users.noreply.github.com"
+          git add data
+          git diff --staged --quiet || (git commit -m "snapshot $(date -u +%F_%H%M)" && git push)
+      - name: Open alert issue (push notification via GitHub mobile)
+        if: hashFiles('alert_body.md') != ''
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh issue create --title "Model shift $(date -u +%F\ %H:%MZ)" --body-file alert_body.md
