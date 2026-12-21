@@ -4,3 +4,5 @@ primaryColor = "#38bdf8"
 backgroundColor = "#070d19"
 secondaryBackgroundColor = "#10192b"
 textColor = "#f1f5f9"
+[server]
+enableAgentApi = true
