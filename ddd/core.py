@@ -90,6 +90,9 @@ def members(raw, wts):
 def stats(times, mem, maxd):
     n = min(len(times), maxd)
     m = mem[:, :n]
+    ok = np.where(~np.isnan(m).all(0))[0]  # drop trailing days with no data (e.g. GEFS day 35)
+    n = int(ok.max()) + 1 if len(ok) else 0
+    m = m[:, :n]
     h, c = np.clip(65 - m, 0, None), np.clip(m - 65, 0, None)
     daily = pd.DataFrame({"hdd": np.nanmean(h, 0), "cdd": np.nanmean(c, 0)}, index=list(times[:n]))
     weeks = {}
@@ -123,7 +126,10 @@ def fetch_model(reg, mk, start: dt.date):
     times, mem = members(raw, [p[2] for p in pts])
     if not len(times) or not len(mem):
         raise RuntimeError("no data returned")
-    return stats(times, mem, days)
+    daily, weeks = stats(times, mem, days)
+    if daily.empty:
+        raise RuntimeError("empty series")
+    return daily, weeks
 
 
 def blend_weeks(models):
@@ -166,11 +172,13 @@ def vs_norm(v, nm, dates, col, which):
     return float(v - np.mean(vals) * len(dates)) if vals else None
 
 
-def fetch_norm(reg):
+def fetch_norm(reg, fetch=False):
     """Daily HDD/CDD normals: {MM-DD: [h30, c30, h10, c10]} (30Y = 1991-2020, 10Y = last 10 full years)."""
     f = DATA / "normals" / (reg.replace(" ", "_") + ".json")
     if f.exists():
         return json.loads(f.read_text())
+    if not fetch:  # the web app only reads saved normals; the snapshot job downloads them
+        return None
     Y = today_est().year
     pts = REG[reg]["pts"]
     raw = get(ARCH, dict(_loc(pts), start_date="1991-01-01", end_date=f"{Y-1}-12-31", daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=TZ))
@@ -268,7 +276,7 @@ def load_snap(name):
 
 
 def snap_models(snap, reg):
-    return {mk: (pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]), {}) for mk, m in snap["data"].get(reg, {}).items() if m}
+    return {mk: (pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]).dropna(), {}) for mk, m in snap["data"].get(reg, {}).items() if m}
 
 
 def rev_alerts(cur, prev, thr=ALERT_THR):
