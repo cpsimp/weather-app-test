@@ -18,6 +18,8 @@ def one(job):
 
 def main():
     start, now = C.today_est(), dt.datetime.now(dt.timezone.utc)
+    (C.DATA / "snapshots").mkdir(parents=True, exist_ok=True)
+    (C.DATA / "normals").mkdir(parents=True, exist_ok=True)
     prev_names = C.list_snaps()
     out, errs = {r: {} for r in C.REG}, []
     with ThreadPoolExecutor(4) as ex:
@@ -50,4 +52,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
