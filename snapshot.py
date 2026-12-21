@@ -1,0 +1,50 @@
+"""Run by GitHub Actions: save all model daily series + write alerts vs the previous snapshot."""
+import datetime as dt, json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from ddd import core as C
+
+KEEP = 150
+
+
+def one(job):
+    reg, mk, start = job
+    try:
+        d, _ = C.fetch_model(reg, mk, start)
+        return reg, mk, {k: [round(r.hdd, 2), round(r.cdd, 2)] for k, r in d.iterrows()}, None
+    except Exception as e:
+        return reg, mk, None, f"{reg}/{mk}: {e}"
+
+
+def main():
+    start, now = C.today_est(), dt.datetime.now(dt.timezone.utc)
+    prev_names = C.list_snaps()
+    out, errs = {r: {} for r in C.REG}, []
+    with ThreadPoolExecutor(4) as ex:
+        for reg, mk, m, err in ex.map(one, [(r, mk, start) for r in C.REG for mk in C.MODELS]):
+            if m:
+                out[reg][mk] = m
+            else:
+                errs.append(err)
+    snap = dict(run=now.isoformat(), start=start.isoformat(), data=out, errors=errs)
+    name = f"{now:%Y-%m-%d_%H%M}"
+    (C.DATA / "snapshots" / f"{name}.json").write_text(json.dumps(snap))
+    for old in C.list_snaps()[:-KEEP]:
+        (C.DATA / "snapshots" / f"{old}.json").unlink()
+    for r in C.REG:
+        try:
+            C.fetch_norm(r)
+        except Exception as e:
+            errs.append(f"norm {r}: {e}")
+    alerts = C.rev_alerts(snap, C.load_snap(prev_names[-1])) if prev_names else []
+    (C.DATA / "alerts.json").write_text(json.dumps(dict(run=snap["run"], alerts=alerts)))
+    body = Path("alert_body.md")
+    if alerts:
+        body.write_text("Wk1-2 blend shift vs prior run (threshold %s deg-days)\n\n" % C.ALERT_THR + "\n".join(f"- **{a['region']}** {a['metric']} {a['rev']:+.1f}" for a in alerts))
+    elif body.exists():
+        body.unlink()
+    print("saved", name, "errors:", errs[:5])
+
+
+if __name__ == "__main__":
+    main()
