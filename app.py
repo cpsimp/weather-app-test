@@ -163,10 +163,16 @@ with tab_m:
 with tab_e:
     fx, al_ = events(reg)
     st.subheader(f"{reg}: active NWS alerts")
-    st.dataframe(pd.DataFrame(al_), hide_index=True, use_container_width=True) if al_ else st.info("No active warnings of interest.")
+    if al_:
+        st.dataframe(pd.DataFrame(al_), hide_index=True, use_container_width=True)
+    else:
+        st.info("No active warnings of interest.")
     st.subheader("16-day model risk days (worst city in region)")
     fl = C.flag_days(fx)
-    st.dataframe(fl, hide_index=True, use_container_width=True) if len(fl) else st.info("None flagged.")
+    if len(fl):
+        st.dataframe(fl, hide_index=True, use_container_width=True)
+    else:
+        st.info("None flagged.")
     st.caption("Flags: snow ≥3 in, low ≤15F, high ≥95F, gust ≥45 mph, rain ≥2 in. Source: Open-Meteo, NWS.")
     ov = []
     for r in regs:
@@ -200,4 +206,3 @@ with tab_i:
     if oni:
         st.metric(f"ENSO (ONI {oni[0]})", f"{oni[1]:+.1f}", "El Niño" if oni[1] >= .5 else "La Niña" if oni[1] <= -.5 else "Neutral", delta_color="off")
     st.caption("CPC daily teleconnections. East-US read: PNA+ / NAO- / AO- = colder East. MJO and EPO not included.")
-
