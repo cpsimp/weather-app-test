@@ -1,9 +1,10 @@
 import datetime as dt, json
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, plotly.graph_objects as go, streamlit as st
-from ddd import core as C
+from ddd import core as C, runs as R, ui
 
 st.set_page_config(page_title="Degree-Day Desk", page_icon="🌡️", layout="wide")
+ui.theme()
 START = C.today_est()
 
 
@@ -56,11 +57,9 @@ sel = st.sidebar.selectbox("Model", mods, index=mods.index(qp["mod"]) if qp.get(
 m = st.sidebar.radio("Metric", ["hdd", "cdd"], index=0 if qp.get("met", "hdd") == "hdd" else 1, horizontal=True, format_func=str.upper)
 st.query_params.update(reg=reg, mod=sel, met=m)
 M, hdd = m.upper(), m == "hdd"
-snaps = C.list_snaps()
-prior = [s for s in snaps if s[:10] < START.isoformat()]
-default = snaps.index(prior[-1]) + 1 if prior else (len(snaps) if snaps else 0)
-cmp = st.sidebar.selectbox("Compare to snapshot", ["none"] + snaps, index=default)
-st.sidebar.caption("Snapshots are saved by the GitHub Action (UTC filenames).")
+dl = {"6h": 6, "12h (00Z vs 12Z)": 12, "24h (same cycle)": 24, "None": 0}
+cmp = st.sidebar.selectbox("Compare latest run with the run from", list(dl), index=2)
+st.sidebar.caption("Each model is compared with its own run from exactly that long before, on the same valid dates.")
 if st.sidebar.button("Refresh all data"):
     st.cache_data.clear()
     st.rerun()
@@ -84,11 +83,15 @@ with tab_m:
         st.error("No data for this selection yet. Try Refresh or another model.")
         st.stop()
     cd, cw = (C.blend_daily(models, START), C.blend_weeks(models)) if sel == "blend" else models[sel]
-    prev = None
-    if cmp != "none":
-        sn = C.load_snap(cmp)
-        pm = C.snap_models(sn, reg)
-        prev = C.blend_daily(pm, sn["start"]) if sel == "blend" else (pm[sel][0] if sel in pm else None)
+    prev, pm, cur_f = None, {}, {}
+    if cmp != "None":
+        cur_r, prv_r, rinfo = R.pair(reg, dl[cmp])
+        cur_f = {k: (v, {}) for k, v in cur_r.items()}
+        pm = {k: (v, {}) for k, v in prv_r.items()}
+        cur_s = C.blend_daily(cur_f, START) if sel == "blend" else (cur_f[sel][0] if sel in cur_f else None)
+        prev = C.blend_daily(pm, START) if sel == "blend" else (pm[sel][0] if sel in pm else None)
+        with st.expander("Which runs are compared"):
+            st.dataframe(pd.DataFrame([{"Model": C.MODELS[k][0], "Latest run": f"{v[0]:%b %d %HZ}", "Compared with": f"{v[1]:%b %d %HZ}" if v[1] else "–", "Match": v[2] or "none yet", "Cycle source": v[3]} for k, v in rinfo.items()]), hide_index=True, use_container_width=True)
     nm = norms(reg)
     st.caption(f"{reg} · {'Blend' if sel == 'blend' else C.MODELS[sel][0]} · data {asof} · compare: {cmp}")
 
@@ -99,7 +102,7 @@ with tab_m:
             continue
         v = x[m]
         rows.append({"Week": w, "Dates": f"{x['dates'][0][5:]}–{x['dates'][-1][5:]}", M: v,
-                     "Δ run": C.rev(cd, prev, x["dates"], m) if prev is not None else None,
+                     "Δ run": R.rev_strict(cur_s, prev, x["dates"], m) if prev is not None else None,
                      "Δ 30Y": C.vs_norm(v, nm, x["dates"], m, "30"), "Δ 10Y": C.vs_norm(v, nm, x["dates"], m, "10"),
                      "P10": x[p1], "P90": x[p9], "Tail %": x[tl]})
     wk = pd.DataFrame(rows)
@@ -132,8 +135,8 @@ with tab_m:
     for mk, (d, wks) in {"blend": (None, C.blend_weeks(models)), **models}.items():
         w_ = wks if d is None else wks
         r = {"Model": "Blend" if mk == "blend" else C.MODELS[mk][0]} | {f"W{w}": (w_[w][m] if w in w_ else None) for w in range(1, 7)}
-        if prev is not None and mk != "blend" and cmp != "none" and mk in pm:
-            rv = [C.rev(d, pm[mk][0], w_[w]["dates"], m) for w in range(1, 6) if w in w_]
+        if mk != "blend" and mk in pm and mk in cur_f:
+            rv = [R.rev_strict(cur_f[mk][0], pm[mk][0], w_[w]["dates"], m) for w in range(1, 6) if w in w_]
             rv = [x for x in rv if x is not None]
             r["Δ run Wk1-5"] = sum(rv) if rv else None
         grid.append(r)
@@ -157,7 +160,7 @@ with tab_m:
         if g and not pd.isna(r12):
             st.metric("Avg daily load change vs prior run", f"{r12 / 14 * g:+.2f} (Wk 1-2)", f"{r15 / 35 * g:+.2f} (Wk 1-5)" if not pd.isna(r15) else None, delta_color="off")
         else:
-            st.caption("Enter GW per degree-day and pick a comparison snapshot.")
+            st.caption("Enter GW per degree-day and pick a comparison.")
 
 # ---------------- events
 with tab_e:
