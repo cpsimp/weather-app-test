@@ -5,6 +5,7 @@ from ddd import core as C, runs as R, ui
 st.set_page_config(page_title="Weather Lab", page_icon="🔬", layout="wide")
 ui.theme()
 st.title("🔬 Weather Lab")
+mode = ui.weighting()
 T, regs = C.today_est(), list(C.REG)
 snaps = C.list_snaps()
 if not snaps:
@@ -20,15 +21,15 @@ st.caption(f"Latest snapshot {cur[:10]} {cur[11:13]}:{cur[13:]}Z · {len(snaps)}
 
 
 @st.cache_data(ttl=600)
-def mods(n, r):
+def mods(n, r, mode):
     s = C.load_snap(n)
-    mm = C.snap_models(s, r)
+    mm = C.snap_models(s, r, mode)
     return mm, C.blend_daily(mm, s["start"])
 
 
 @st.cache_data(ttl=86400)
-def norm(r):
-    return C.fetch_norm(r)
+def norm(r, mode):
+    return C.fetch_norm(r, mode=mode)
 
 
 @st.cache_data(ttl=3600)
@@ -42,8 +43,11 @@ def nvals(nm, idx, which=0):
     return np.array([nm.get(d[5:], [np.nan] * 4)[(0 if hdd else 1) + 2 * which] for d in idx], float)
 
 
-mm, bd = mods(cur, reg)
-nm = norm(reg)
+mm, bd = mods(cur, reg, mode)
+if not mm:
+    st.info(f"No {C.MODES[mode].lower()} snapshots saved yet. The next model-snapshot run creates them (switch weighting above to keep browsing).")
+    st.stop()
+nm = norm(reg, mode)
 t1, t2, t3, t4, t5, t6 = st.tabs(["Horizons", "Evolution", "Anomaly map", "Season", "Risk map", "Brief"])
 
 # ---- short vs long term
@@ -85,11 +89,11 @@ with t2:
     lim = {"7d": 32, "14d": 60, "30d": 124, "60d": 244, "All": 1500}[lb]
 
     @st.cache_data(ttl=900, show_spinner="Loading run history…")
-    def hist(r, n):
-        return R.run_store(r, n)
+    def hist(r, n, md):
+        return R.run_store(r, n, md)
 
     fig, any_ = go.Figure(), False
-    for mk, rn in hist(reg, lim).items():
+    for mk, rn in hist(reg, lim, mode).items():
         pts = [(init, d.loc[target, col].sum()) for init, (d, _) in rn.items() if all(t in d.index for t in target)]
         if pts:
             any_ = True
@@ -109,11 +113,11 @@ with t3:
     which = st.segmented_control("Normal", ["30Y", "10Y"], default="30Y", label_visibility="collapsed") or "30Y"
     z, miss = {}, []
     for r in regs:
-        n_ = norm(r)
+        n_ = norm(r, mode)
         if not n_:
             miss.append(r)
             continue
-        s = mods(cur, r)[1][col]
+        s = mods(cur, r, mode)[1][col]
         s = s[s.index >= T.isoformat()].iloc[:35]
         z[r] = pd.Series(s.values - nvals(n_, s.index, 0 if which == "30Y" else 1), index=s.index)
     if z:
@@ -135,26 +139,24 @@ with t4:
     s0 = dt.date(y0, 10, 1) if hdd else (dt.date(T.year, 5, 1) if T.month >= 5 else dt.date(T.year - 1, 5, 1))
 
     @st.cache_data(ttl=10800, show_spinner="Loading season-to-date weather…")
-    def actual(r, s_iso):
-        pts = C.REG[r]["pts"]
-        w = np.array([p[2] for p in pts])[:, None]
-        def tser(raw):
+    def actual(r, s_iso, md):
+        pts = C.pts(r)
+        w = C.wvec(r, md)
+
+        def dser(raw):
             arr = raw if isinstance(raw, list) else [raw]
-            X = np.array([[np.nan if v is None else v for v in it["daily"]["temperature_2m_mean"]] for it in arr], float)
-            ok = ~np.isnan(X)
-            with np.errstate(invalid="ignore", divide="ignore"):
-                t = (np.where(ok, X, 0) * w).sum(0) / np.where(ok, w, 0).sum(0)
-            return pd.Series(t, index=arr[0]["daily"]["time"])
+            X = np.array([[np.nan if v is None else v for v in it["daily"]["temperature_2m_mean"]] for it in arr], float)[:, None, :]
+            _, h, c = C.weigh(X, w)
+            return pd.DataFrame({"hdd": h[0], "cdd": c[0]}, index=arr[0]["daily"]["time"])
         base = dict(C._loc(pts), daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=C.TZ)
-        a = tser(C.get(C.ARCH, dict(base, start_date=s_iso, end_date=(T - dt.timedelta(days=6)).isoformat())))
-        b = tser(C.get(C.FCST, dict(base, past_days=7, forecast_days=1)))
+        a = dser(C.get(C.ARCH, dict(base, start_date=s_iso, end_date=(T - dt.timedelta(days=6)).isoformat())))
+        b = dser(C.get(C.FCST, dict(base, past_days=7, forecast_days=1)))
         s = pd.concat([a, b])
         s = s[~s.index.duplicated(keep="last")].sort_index()
         return s[s.index < T.isoformat()]
 
     try:
-        t = actual(reg, s0.isoformat())
-        dd = np.clip(65 - t, 0, None) if hdd else np.clip(t - 65, 0, None)
+        dd = actual(reg, s0.isoformat(), mode)[col]
         fcs = bd[col][bd.index >= T.isoformat()]
         allx = list(dd.index) + list(fcs.index)
         cum_a = dd.cumsum()
@@ -204,10 +206,10 @@ with t5:
 # ---- brief (run vs run, same cycle 24h earlier)
 with t6:
     @st.cache_data(ttl=600)
-    def allstore():
-        return R.run_store_multi(regs)
+    def allstore(md):
+        return R.run_store_multi(regs, mode=md)
 
-    store = allstore()
+    store = allstore(mode)
     out, shifts = [], []
     for r in regs:
         cr, pr, _ = R.pair(r, 24, store.get(r, {}))
@@ -216,7 +218,7 @@ with t6:
         b = C.blend_daily({k: (v, {}) for k, v in cr.items()}, T.isoformat())
         p = C.blend_daily({k: (v, {}) for k, v in pr.items()}, T.isoformat()) if pr else None
         d12, d35 = [x for x in b.index if T.isoformat() <= x][:14], [x for x in b.index if T.isoformat() <= x][14:35]
-        n_ = norm(r)
+        n_ = norm(r, mode)
         a12, a35 = b.loc[d12, col].sum(), b.loc[d35, col].sum()
         r12, r35 = R.rev_strict(b, p, d12, col), R.rev_strict(b, p, d35, col)
         an = a12 - np.nansum(nvals(n_, d12)) if n_ else None
