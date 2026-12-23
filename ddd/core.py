@@ -18,15 +18,51 @@ CPC = "https://ftp.cpc.ncep.noaa.gov/cwlinks/"
 UA = {"User-Agent": "degree-day-desk (github)", "Accept": "application/geo+json"}
 ALERT_THR = float(os.environ.get("ALERT_THR", 10))  # Wk1-2 degree-day shift vs prior run
 
-REG = {
-    "PJM RTO": dict(pts=[(39.95, -75.16, .35), (39.96, -83.00, .30), (41.88, -87.63, .35)], states="PA,NJ,MD,DE,DC,VA,WV,OH,IL,IN,KY,MI"),
-    "PJM East": dict(pts=[(39.95, -75.16, .40), (40.73, -74.17, .35), (38.90, -77.04, .25)], states="PA,NJ,MD,DE,DC"),
-    "PJM West": dict(pts=[(39.96, -83.00, .45), (41.88, -87.63, .55)], states="OH,IL,IN,KY,MI,WV"),
-    "PJM DOM": dict(pts=[(37.54, -77.44, .45), (39.04, -77.49, .35), (36.85, -76.29, .20)], states="VA,NC"),
-    "NYISO": dict(pts=[(40.71, -74.01, .72), (42.65, -73.76, .28)], states="NY"),
-    "ERCOT": dict(pts=[(32.78, -96.80, .52), (29.76, -95.37, .48)], states="TX"),
-    "ConUS Gas": dict(pts=[(40.71, -74.01, .30), (41.88, -87.63, .30), (29.76, -95.37, .22), (33.75, -84.39, .18)], states="NY,IL,TX,GA,PA,OH"),
+CITIES = {
+    "Philadelphia": (39.95, -75.16), "Columbus": (39.96, -83.00), "Chicago": (41.88, -87.63), "Newark": (40.73, -74.17), "Washington DC": (38.90, -77.04),
+    "Richmond": (37.54, -77.44), "Ashburn": (39.04, -77.49), "Norfolk": (36.85, -76.29), "New York": (40.71, -74.01), "Albany": (42.65, -73.76),
+    "Dallas": (32.78, -96.80), "Houston": (29.76, -95.37), "Atlanta": (33.75, -84.39), "Baltimore": (39.29, -76.61), "Pittsburgh": (40.44, -80.00),
+    "Cincinnati": (39.10, -84.51), "Cleveland": (41.50, -81.69), "Buffalo": (42.89, -78.88), "Rochester": (43.16, -77.61), "Syracuse": (43.05, -76.15),
+    "San Antonio": (29.42, -98.49), "Austin": (30.27, -97.74), "Los Angeles": (34.05, -118.24), "Miami": (25.76, -80.19), "Phoenix": (33.45, -112.07),
+    "Boston": (42.36, -71.06), "Detroit": (42.33, -83.05), "Minneapolis": (44.98, -93.27), "Seattle": (47.61, -122.33),
 }
+MODES = {"load": "Load-weighted", "pop": "Population-weighted"}
+# load = hand-picked load shares (original weights). pop = approximate metro populations in millions (2020-ish); normalised on use.
+REG = {
+    "PJM RTO": dict(load={"Philadelphia": .35, "Columbus": .30, "Chicago": .35},
+                    pop={"Chicago": 9.6, "Washington DC": 6.4, "Philadelphia": 6.2, "Newark": 3.5, "Baltimore": 2.8, "Pittsburgh": 2.4, "Cincinnati": 2.3,
+                         "Columbus": 2.1, "Cleveland": 2.1, "Norfolk": 1.8, "Richmond": 1.3}, states="PA,NJ,MD,DE,DC,VA,WV,OH,IL,IN,KY,MI"),
+    "PJM East": dict(load={"Philadelphia": .40, "Newark": .35, "Washington DC": .25},
+                     pop={"Washington DC": 6.4, "Philadelphia": 6.2, "Newark": 3.5, "Baltimore": 2.8, "Pittsburgh": 2.4}, states="PA,NJ,MD,DE,DC"),
+    "PJM West": dict(load={"Columbus": .45, "Chicago": .55},
+                     pop={"Chicago": 9.6, "Pittsburgh": 2.4, "Cincinnati": 2.3, "Columbus": 2.1, "Cleveland": 2.1}, states="OH,IL,IN,KY,MI,WV"),
+    "PJM DOM": dict(load={"Richmond": .45, "Ashburn": .35, "Norfolk": .20}, pop={"Ashburn": 3.0, "Norfolk": 1.8, "Richmond": 1.3}, states="VA,NC"),
+    "NYISO": dict(load={"New York": .72, "Albany": .28}, pop={"New York": 11.0, "Buffalo": 1.2, "Albany": 1.1, "Rochester": 1.1, "Syracuse": .66}, states="NY"),
+    "ERCOT": dict(load={"Dallas": .52, "Houston": .48}, pop={"Dallas": 7.6, "Houston": 7.1, "San Antonio": 2.6, "Austin": 2.3}, states="TX"),
+    "ConUS Gas": dict(load={"New York": .30, "Chicago": .30, "Houston": .22, "Atlanta": .18},
+                      pop={"New York": 20.1, "Los Angeles": 13.2, "Chicago": 9.6, "Dallas": 7.6, "Houston": 7.1, "Washington DC": 6.4, "Philadelphia": 6.2,
+                           "Atlanta": 6.1, "Miami": 6.1, "Phoenix": 5.0, "Boston": 4.9, "Detroit": 4.4, "Seattle": 4.0, "Minneapolis": 3.7}, states="NY,IL,TX,GA,PA,OH"),
+}
+
+
+def cities(reg):
+    """Every city used by either weighting, in a fixed order (the order locations are requested in)."""
+    return list(dict.fromkeys([*REG[reg]["load"], *REG[reg]["pop"]]))
+
+
+def pts(reg):
+    return [(*CITIES[c], c) for c in cities(reg)]
+
+
+def wvec(reg, mode="load"):
+    w = np.array([REG[reg][mode].get(c, 0.0) for c in cities(reg)], float)
+    return w / w.sum()
+
+
+def slug(city):
+    return city.lower().replace(" ", "_")
+
+
 # key: (label, days, kind, open-meteo model id)
 MODELS = {
     "ecens": ("EC ENS", 15, "ens", "ecmwf_ifs025"), "aifs": ("EC AIFS", 15, "ens", "ecmwf_aifs025"),
@@ -68,52 +104,56 @@ def _loc(pts):
     return dict(latitude=",".join(str(p[0]) for p in pts), longitude=",".join(str(p[1]) for p in pts))
 
 
-def members(raw, wts):
+def members(raw):
+    """Per-city member temperatures: (times, array[city, member, day]) in F. Seasonal data uses (tmax+tmin)/2."""
     arr = raw if isinstance(raw, list) else [raw]
     d0 = arr[0].get("daily", {})
     times = d0.get("time", [])
     keys = [k for k, v in d0.items() if k != "time" and isinstance(v, list)]
     defs = [(k, None) for k in keys if k.startswith("temperature_2m_mean")] or \
            [(k, "temperature_2m_min" + k[18:]) for k in keys if k.startswith("temperature_2m_max")]
-    w = np.array(wts, float)[:, None]
     arrf = lambda k: np.array([[np.nan if v is None else v for v in it["daily"][k]] for it in arr], float)
     out = []
     for a, b in defs:
         A = arrf(a)
-        T = A if b is None else (A + arrf(b)) / 2
-        ok = ~np.isnan(T)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            out.append((np.where(ok, T, 0) * w).sum(0) / np.where(ok, w, 0).sum(0))
-    return times, np.array(out)
+        out.append(A if b is None else (A + arrf(b)) / 2)
+    return times, np.array(out).transpose(1, 0, 2)
 
 
-def stats(times, mem, maxd):
+def weigh(T, w):
+    """Weight DEGREE-DAYS (not temperature) across cities. T[city, member, day] -> (temp, hdd, cdd), each [member, day]."""
+    w = np.asarray(w, float)[:, None, None]
+    ok = ~np.isnan(T)
+    den = np.where(ok, w, 0).sum(0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        f = lambda X: (np.where(ok, X, 0) * w).sum(0) / den
+        return f(T), f(np.clip(65 - T, 0, None)), f(np.clip(T - 65, 0, None))
+
+
+def stats(times, Tw, H, Cd, maxd):
     n = min(len(times), maxd)
-    m = mem[:, :n]
+    m, H, Cd = Tw[:, :n], H[:, :n], Cd[:, :n]
     ok = np.where(~np.isnan(m).all(0))[0]  # drop trailing days with no data (e.g. GEFS day 35)
     n = int(ok.max()) + 1 if len(ok) else 0
-    m = m[:, :n]
-    h, c = np.clip(65 - m, 0, None), np.clip(m - 65, 0, None)
-    daily = pd.DataFrame({"hdd": np.nanmean(h, 0), "cdd": np.nanmean(c, 0)}, index=list(times[:n]))
+    m, H, Cd = m[:, :n], H[:, :n], Cd[:, :n]
+    daily = pd.DataFrame({"hdd": np.nanmean(H, 0), "cdd": np.nanmean(Cd, 0)}, index=list(times[:n]))
     weeks = {}
     for w in range(1, 7):
         a, b = (w - 1) * 7, w * 7
         if b > n:
             continue
-        mm = m[:, a:b]
-        mm = mm[~np.isnan(mm).any(1)]
-        if not len(mm):
+        keep = ~np.isnan(m[:, a:b]).any(1)
+        if not keep.any():
             continue
-        H, Cc = np.clip(65 - mm, 0, None).sum(1), np.clip(mm - 65, 0, None).sum(1)
-        weeks[w] = dict(dates=list(daily.index[a:b]), hdd=H.mean(), cdd=Cc.mean(), h10=np.percentile(H, 10), h90=np.percentile(H, 90),
-                        c10=np.percentile(Cc, 10), c90=np.percentile(Cc, 90), cold=(mm.min(1) <= 32).mean() * 100, hot=(mm.max(1) >= 82).mean() * 100)
+        mm, Hs, Cs = m[keep, a:b], H[keep, a:b].sum(1), Cd[keep, a:b].sum(1)
+        weeks[w] = dict(dates=list(daily.index[a:b]), hdd=Hs.mean(), cdd=Cs.mean(), h10=np.percentile(Hs, 10), h90=np.percentile(Hs, 90),
+                        c10=np.percentile(Cs, 10), c90=np.percentile(Cs, 90), cold=(mm.min(1) <= 32).mean() * 100, hot=(mm.max(1) >= 82).mean() * 100)
     return daily, weeks
 
 
-def fetch_model(reg, mk, start: dt.date):
+def fetch_raw_members(reg, mk, start: dt.date):
     _, days, kind, mid = MODELS[mk]
-    pts = REG[reg]["pts"]
-    base = dict(_loc(pts), temperature_unit="fahrenheit", timezone=TZ)
+    base = dict(_loc(pts(reg)), temperature_unit="fahrenheit", timezone=TZ)
     end = (start + dt.timedelta(days=days - 1)).isoformat()
     if kind == "seas":
         q = dict(base, daily="temperature_2m_max,temperature_2m_min")
@@ -123,13 +163,27 @@ def fetch_model(reg, mk, start: dt.date):
             raw = get(SEAS, dict(q, forecast_days=days))
     else:
         raw = get(ENS, dict(base, daily="temperature_2m_mean", start_date=start.isoformat(), end_date=end, models=mid))
-    times, mem = members(raw, [p[2] for p in pts])
-    if not len(times) or not len(mem):
+    times, T = members(raw)
+    if not len(times) or not T.size:
         raise RuntimeError("no data returned")
-    daily, weeks = stats(times, mem, days)
-    if daily.empty:
-        raise RuntimeError("empty series")
-    return daily, weeks
+    return times, T
+
+
+def fetch_model_modes(reg, mk, start: dt.date):
+    """{mode: (daily, weeks)} for both weightings from ONE download."""
+    times, T = fetch_raw_members(reg, mk, start)
+    out = {}
+    for mode in MODES:
+        Tw, H, Cd = weigh(T, wvec(reg, mode))
+        daily, weeks = stats(times, Tw, H, Cd, MODELS[mk][1])
+        if daily.empty:
+            raise RuntimeError("empty series")
+        out[mode] = (daily, weeks)
+    return out
+
+
+def fetch_model(reg, mk, start: dt.date, mode="load"):
+    return fetch_model_modes(reg, mk, start)[mode]
 
 
 def blend_weeks(models):
@@ -172,22 +226,19 @@ def vs_norm(v, nm, dates, col, which):
     return float(v - np.mean(vals) * len(dates)) if vals else None
 
 
-def fetch_norm(reg, fetch=False):
-    """Daily HDD/CDD normals: {MM-DD: [h30, c30, h10, c10]} (30Y = 1991-2020, 10Y = last 10 full years)."""
-    f = DATA / "normals" / (reg.replace(" ", "_") + ".json")
+def fetch_city_norm(city, fetch=False):
+    """Daily HDD/CDD normals for one city: {MM-DD: [h30, c30, h10, c10]} (30Y = 1991-2020, 10Y = last 10 full years)."""
+    f = DATA / "normals" / "city" / (slug(city) + ".json")
     if f.exists():
         return json.loads(f.read_text())
-    if not fetch:  # the web app only reads saved normals; the snapshot job downloads them
+    if not fetch:
         return None
     Y = today_est().year
-    pts = REG[reg]["pts"]
-    raw = get(ARCH, dict(_loc(pts), start_date="1991-01-01", end_date=f"{Y-1}-12-31", daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=TZ))
-    arr = raw if isinstance(raw, list) else [raw]
-    times = arr[0]["daily"]["time"]
-    T = np.array([[np.nan if v is None else v for v in it["daily"]["temperature_2m_mean"]] for it in arr], float)
-    w = np.array([p[2] for p in pts])[:, None]
-    ok = ~np.isnan(T)
-    t = (np.where(ok, T, 0) * w).sum(0) / np.where(ok, w, 0).sum(0)
+    lat, lon = CITIES[city]
+    raw = get(ARCH, dict(latitude=lat, longitude=lon, start_date="1991-01-01", end_date=f"{Y-1}-12-31", daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=TZ))
+    raw = raw[0] if isinstance(raw, list) else raw
+    t = np.array([np.nan if v is None else v for v in raw["daily"]["temperature_2m_mean"]], float)
+    times = raw["daily"]["time"]
     df = pd.DataFrame({"md": [x[5:] for x in times], "y": [int(x[:4]) for x in times], "h": np.clip(65 - t, 0, None), "c": np.clip(t - 65, 0, None)}).dropna()
     a = df[df.y <= 2020].groupby("md")[["h", "c"]].mean()
     b = df[df.y >= Y - 10].groupby("md")[["h", "c"]].mean()
@@ -197,9 +248,27 @@ def fetch_norm(reg, fetch=False):
     return out
 
 
+def missing_city_norms():
+    return [c for c in CITIES if not (DATA / "normals" / "city" / (slug(c) + ".json")).exists()]
+
+
+def fetch_norm(reg, fetch=False, mode="load"):
+    """Region normals = weighted sum of the saved per-city normals (degree-days are additive, so this is exact).
+    Falls back to the old single-file normals for load weighting until the city files exist."""
+    w = {c: REG[reg][mode][c] for c in REG[reg][mode]}
+    tot = sum(w.values())
+    parts = {c: fetch_city_norm(c, fetch) for c in w}
+    if all(parts.values()):
+        days = set.intersection(*[set(p) for p in parts.values()])
+        return {md: [round(sum(w[c] / tot * parts[c][md][i] for c in w), 2) for i in range(4)] for md in sorted(days)}
+    f = DATA / "normals" / (reg.replace(" ", "_") + ".json")
+    if mode == "load" and f.exists():
+        return json.loads(f.read_text())
+    return None
+
+
 def fetch_events(reg):
-    pts = REG[reg]["pts"]
-    raw = get(FCST, dict(_loc(pts), daily="snowfall_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max", temperature_unit="fahrenheit",
+    raw = get(FCST, dict(_loc(pts(reg)), daily="snowfall_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max", temperature_unit="fahrenheit",
                          precipitation_unit="inch", wind_speed_unit="mph", timezone=TZ, forecast_days=16))
     arr = raw if isinstance(raw, list) else [raw]
     col = lambda k: np.array([[np.nan if v is None else v for v in it["daily"][k]] for it in arr], float)
@@ -267,23 +336,40 @@ def fetch_oni():
 
 
 # ---- snapshots (written by the GitHub Action, read by the app)
+# v2 snapshots (both weightings, degree-day weighted) live in data/snap2. Old ones (data/snapshots) are only used until the first v2 exists,
+# so history is never mixed across the two methods.
+def _dir():
+    d2 = DATA / "snap2"
+    return d2 if d2.exists() and any(d2.glob("*.json")) else DATA / "snapshots"
+
+
 def list_snaps():
-    return sorted(p.stem for p in (DATA / "snapshots").glob("*.json"))
+    return sorted(p.stem for p in _dir().glob("*.json"))
 
 
 def load_snap(name):
-    return json.loads((DATA / "snapshots" / f"{name}.json").read_text())
+    return json.loads((_dir() / f"{name}.json").read_text())
 
 
-def snap_models(snap, reg):
-    return {mk: (pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]).dropna(), {}) for mk, m in snap["data"].get(reg, {}).items() if m}
+def snap_raw(snap, reg, mode="load"):
+    """{model: {date: [hdd, cdd]}} for one region and weighting. Legacy snapshots only have the old single weighting (treated as 'load')."""
+    d = snap["data"]
+    if snap.get("ver") == 2:
+        d = d.get(mode, {})
+    elif mode != "load":
+        return {}
+    return d.get(reg, {})
 
 
-def rev_alerts(cur, prev, thr=ALERT_THR):
+def snap_models(snap, reg, mode="load"):
+    return {mk: (pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]).dropna(), {}) for mk, m in snap_raw(snap, reg, mode).items() if m}
+
+
+def rev_alerts(cur, prev, thr=ALERT_THR, mode="load"):
     out = []
-    for reg in cur["data"]:
-        c = blend_daily(snap_models(cur, reg), cur["start"])
-        p = blend_daily(snap_models(prev, reg), prev["start"])
+    for reg in REG:
+        c = blend_daily(snap_models(cur, reg, mode), cur["start"])
+        p = blend_daily(snap_models(prev, reg, mode), prev["start"])
         if c.empty or p.empty:
             continue
         dates = list(c.index[:14])
