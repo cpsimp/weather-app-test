@@ -162,7 +162,7 @@ def analyse(E, nweeks=5):
         parts = {k: v for k, v in parts.items() if v}
         if not parts:
             continue
-        dates = list(next(iter(E.values()))[0][a:b])
+        dates = list(max((E[k][0] for k in parts), key=len)[a:b])
         wt = np.concatenate([np.full(len(v["Tm"]), 1 / len(v["Tm"])) for v in parts.values()])
         cat = lambda f: np.concatenate([v[f] for v in parts.values()])
         Tm, Hh, Cc = cat("Tm"), cat("H"), cat("C")
