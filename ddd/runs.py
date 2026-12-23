@@ -36,27 +36,31 @@ def label_init(mk, now):
     return infer_init(mk, now), "inferred"
 
 
-def run_store(reg, limit=80):
-    """{model: {init_datetime: (daily DataFrame, source)}}; unchanged forecasts are not counted as new runs."""
-    out, last = {mk: {} for mk in C.MODELS}, {}
+def run_store_multi(regs, limit=80):
+    """{region: {model: {init: (daily DataFrame, source)}}}; unchanged forecasts are not counted as new runs."""
+    out, last = {r: {mk: {} for mk in C.MODELS} for r in regs}, {}
     for name in C.list_snaps()[-limit:]:
         sn = C.load_snap(name)
         when = dt.datetime.strptime(name, "%Y-%m-%d_%H%M").replace(tzinfo=dt.timezone.utc)
-        for mk, m in sn["data"].get(reg, {}).items():
-            df = pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]).dropna() if m else pd.DataFrame()
-            if df.empty:
-                continue
-            h = hashlib.md5(df.round(2).to_csv().encode()).hexdigest()
-            if last.get(mk) == h:
-                continue
-            last[mk] = h
-            info = sn.get("runs", {}).get(mk)
-            if info:
-                out[mk][dt.datetime.fromisoformat(info["init"])] = (df, info["src"])
-            else:
-                out[mk][infer_init(mk, when)] = (df, "inferred")
-    return {mk: dict(sorted(v.items())) for mk, v in out.items() if v}
+        for reg in regs:
+            for mk, m in sn["data"].get(reg, {}).items():
+                df = pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]).dropna() if m else pd.DataFrame()
+                if df.empty:
+                    continue
+                h = hashlib.md5(df.round(2).to_csv().encode()).hexdigest()
+                if last.get((reg, mk)) == h:
+                    continue
+                last[(reg, mk)] = h
+                info = sn.get("runs", {}).get(mk)
+                if info:
+                    out[reg][mk][dt.datetime.fromisoformat(info["init"])] = (df, info["src"])
+                else:
+                    out[reg][mk][infer_init(mk, when)] = (df, "inferred")
+    return {r: {mk: dict(sorted(v.items())) for mk, v in d.items() if v} for r, d in out.items()}
 
+
+def run_store(reg, limit=80):
+    return run_store_multi([reg], limit)[reg]
 
 def find_prior(runs, latest, hours, tol=3):
     """Run initialised `hours` before `latest`: (init, df, 'exact'|'approx') or None. Never returns the latest itself."""
@@ -66,3 +70,24 @@ def find_prior(runs, latest, hours, tol=3):
         return None
     gap, k = min(cands)
     return (k, runs[k][0], "exact" if gap < 0.5 else "approx") if gap <= tol else None
+
+
+def pair(reg, hours, store=None):
+    """Latest run per model and the run initialised `hours` earlier. Returns (cur, prior, info) dicts keyed by model."""
+    S = store if store is not None else run_store(reg)
+    cur, prv, info = {}, {}, {}
+    for mk, rn in S.items():
+        L = max(rn)
+        cur[mk] = rn[L][0]
+        p = find_prior(rn, L, hours)
+        if p:
+            prv[mk] = p[1]
+        info[mk] = (L, p[0] if p else None, p[2] if p else None, rn[L][1])
+    return cur, prv, info
+
+
+def rev_strict(cur, prev, dates, col):
+    """Change vs the prior run over exactly the same valid dates. None unless EVERY date exists in both runs."""
+    if cur is None or prev is None or not all(d in cur.index and d in prev.index for d in dates):
+        return None
+    return float(sum(cur.at[d, col] - prev.at[d, col] for d in dates))
