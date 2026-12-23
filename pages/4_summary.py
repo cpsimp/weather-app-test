@@ -17,6 +17,7 @@ st.markdown("""<style>
 T, regs = C.today_est(), list(C.REG)
 snaps = C.list_snaps()
 st.title("🖨️ Degree-day summary")
+mode = ui.weighting()
 if not snaps:
     st.info("No snapshots yet. Run the model-snapshot workflow in GitHub Actions.")
     st.stop()
@@ -25,19 +26,19 @@ LAB = {k: v[0] for k, v in C.MODELS.items()}
 
 
 @st.cache_data(ttl=600)
-def load(n):
+def load(n, md):
     s = C.load_snap(n)
-    return {r: C.blend_daily(C.snap_models(s, r), s["start"]) for r in regs}
+    return {r: C.blend_daily(C.snap_models(s, r, md), s["start"]) for r in regs}
 
 
 @st.cache_data(ttl=86400)
-def norm(r):
-    return C.fetch_norm(r)
+def norm(r, md):
+    return C.fetch_norm(r, mode=md)
 
 
 @st.cache_data(ttl=600)
-def store():
-    return R.run_store_multi(regs)
+def store(md):
+    return R.run_store_multi(regs, mode=md)
 
 
 @st.cache_data(ttl=3600)
@@ -45,7 +46,10 @@ def events(r):
     return C.fetch_events(r)
 
 
-blends, S = load(cur), store()
+blends, S = load(cur, mode), store(mode)
+if all(b.empty for b in blends.values()):
+    st.info(f"No {C.MODES[mode].lower()} snapshots saved yet. The next model-snapshot run creates them.")
+    st.stop()
 hrs = st.segmented_control("Compare latest run with the run from", ["12h", "24h"], default="24h", key="h") or "24h"
 H = int(hrs[:-1])
 nrm = st.segmented_control("Normal", ["30Y", "10Y"], default="30Y", key="nrm") or "30Y"
@@ -72,7 +76,7 @@ def build(col):
             continue
         b = b[b.index >= T.isoformat()]
         d1, d2, d3 = list(b.index[:7]), list(b.index[7:14]), list(b.index[14:35])
-        nm = norm(r)
+        nm = norm(r, mode)
         cr, pr, _ = R.pair(r, H, S.get(r, {}))
         bc = C.blend_daily({k: (v, {}) for k, v in cr.items()}, T.isoformat()) if cr else None
         bp = C.blend_daily({k: (v, {}) for k, v in pr.items()}, T.isoformat()) if pr else None
@@ -90,7 +94,7 @@ def build(col):
 
 
 tabs = {"HDD": build("hdd"), "CDD": build("cdd")}
-st.caption(f"As of {T:%A %b %d, %Y} · snapshot {cur[:10]} {cur[11:13]}:{cur[13:]}Z · blend of all available models · weeks start today (Wk1 = days 1-7)")
+st.caption(f"As of {T:%A %b %d, %Y} · snapshot {cur[:10]} {cur[11:13]}:{cur[13:]}Z · blend of all available models · {C.MODES[mode]} · weeks start today (Wk1 = days 1-7)")
 
 for k, df in tabs.items():
     st.subheader(f"{k} by region")
@@ -108,29 +112,17 @@ SEAS_M = "ec46"
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def ens_raw(reg, mk, start_iso):
-    _, days, kind, mid = C.MODELS[mk]
-    pts = C.REG[reg]["pts"]
-    base = dict(C._loc(pts), temperature_unit="fahrenheit", timezone=C.TZ)
-    end = (dt.date.fromisoformat(start_iso) + dt.timedelta(days=days - 1)).isoformat()
-    if kind == "seas":
-        q = dict(base, daily="temperature_2m_max,temperature_2m_min")
-        try:
-            raw = C.get(C.SEAS, dict(q, start_date=start_iso, end_date=end))
-        except Exception:
-            raw = C.get(C.SEAS, dict(q, forecast_days=days))
-    else:
-        raw = C.get(C.ENS, dict(base, daily="temperature_2m_mean", start_date=start_iso, end_date=end, models=mid))
-    times, mem = C.members(raw, [p[2] for p in pts])
-    return list(times), mem
+    t, Tc = C.fetch_raw_members(reg, mk, dt.date.fromisoformat(start_iso))
+    return list(t), Tc
 
 
-def get_ens(reg, mks):
+def get_ens(reg, mks, md=None):
     out = {}
     for mk in mks:
         try:
-            t, m = ens_raw(reg, mk, T.isoformat())
-            if len(t) and len(m):
-                out[mk] = (t, m)
+            t, Tc = ens_raw(reg, mk, T.isoformat())
+            if len(t) and Tc.size:
+                out[mk] = (t, C.weigh(Tc, C.wvec(reg, md or mode)))
         except Exception:
             pass
     return out
@@ -144,13 +136,14 @@ def wpct(v, w, q):
 
 
 def week_members(mem, a, b):
-    sub = mem[:, a:b]
+    Tw, H, Cd = mem
+    sub = Tw[:, a:b]
     if sub.shape[1] < b - a:
         return None
-    sub = sub[~np.isnan(sub).any(1)]
-    if len(sub) < 5:
+    keep = ~np.isnan(sub).any(1)
+    if keep.sum() < 5:
         return None
-    return dict(H=np.clip(65 - sub, 0, None).sum(1), C=np.clip(sub - 65, 0, None).sum(1), Tm=sub.mean(1), idx=np.where(~np.isnan(mem[:, a:b]).any(1))[0])
+    return dict(H=H[keep, a:b].sum(1), C=Cd[keep, a:b].sum(1), Tm=sub[keep].mean(1))
 
 
 def analyse(E, nweeks=5):
@@ -225,7 +218,7 @@ if not E:
 else:
     res = analyse(E)
     flg = flags(res, reg)
-nm_r = norm(reg)
+nm_r = norm(reg, mode)
 
 wrows = []
 for w, r in res.items():
@@ -248,13 +241,13 @@ dm = {}
 for mk in ENSM:
     if mk in E:
         t, m = E[mk]
-        if m.shape[1] >= 15:
-            dm[mk] = (t[:15], m[:, :15])
+        if m[0].shape[1] >= 15:
+            dm[mk] = (t[:15], tuple(x[:, :15] for x in m))
 if dm:
     t15 = next(iter(dm.values()))[0]
     series, wts, tags = [], [], []
     for mk, (t, m) in dm.items():
-        dd = np.clip(65 - m, 0, None) if mc == "H" else np.clip(m - 65, 0, None)
+        dd = m[1] if mc == "H" else m[2]
         ok = ~np.isnan(dd).any(1)
         dd = dd[ok]
         series.append(dd)
@@ -317,7 +310,7 @@ if scan_on:
             if not Er:
                 continue
             rr = analyse(Er, 2)
-            nmr = norm(r_)
+            nmr = norm(r_, mode)
             row = {"Region": r_}
             for w in (1, 2):
                 if w not in rr:
@@ -364,7 +357,7 @@ def html_doc():
            "th:first-child,td:first-child{text-align:left}th{background:#eee}p,li{font-size:11px;color:#333}")
     clean = lambda t: t.replace("**", "")
     out = [f"<html><head><meta charset='utf-8'><title>Degree-day summary</title><style>{css}</style></head><body>",
-           f"<h1>Degree-day summary - {T:%a %b %d, %Y}</h1><p>Snapshot {cur[:10]} {cur[11:13]}:{cur[13:]}Z. Blend of available models. Wk1 = days 1-7. Normal = {nrm}.</p>"]
+           f"<h1>Degree-day summary - {T:%a %b %d, %Y}</h1><p>Snapshot {cur[:10]} {cur[11:13]}:{cur[13:]}Z. Blend of available models. {C.MODES[mode]}. Wk1 = days 1-7. Normal = {nrm}.</p>"]
     for k, df in tabs.items():
         out.append(f"<h2>{k} by region</h2>" + df.to_html(index=False, na_rep="n/a", float_format=lambda v: f"{v:.0f}", border=0))
     if len(wdf):
