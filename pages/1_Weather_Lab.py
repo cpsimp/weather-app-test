@@ -1,8 +1,9 @@
 import datetime as dt
 import numpy as np, pandas as pd, plotly.graph_objects as go, streamlit as st
-from ddd import core as C
+from ddd import core as C, runs as R, ui
 
 st.set_page_config(page_title="Weather Lab", page_icon="🔬", layout="wide")
+ui.theme()
 st.title("🔬 Weather Lab")
 T, regs = C.today_est(), list(C.REG)
 snaps = C.list_snaps()
@@ -75,31 +76,25 @@ with t1:
     st.plotly_chart(fig, use_container_width=True)
     st.caption("A wide spread in a horizon means the models disagree there; the blend is least reliable. Short = ENS/AIFS/GEFS/GEPS/ICON/UKMO, long = EC 46d only.")
 
-# ---- forecast evolution across runs
+# ---- forecast evolution across model runs
 with t2:
     wins = [(bd.index[i], bd.index[i + 6]) for i in range(0, max(0, len(bd) - 6), 7)]
     k = st.selectbox("Target week", range(len(wins)), index=min(1, len(wins) - 1), format_func=lambda i: f"{wins[i][0][5:]} to {wins[i][1][5:]}")
     target = list(bd.index[k * 7:k * 7 + 7])
-    rows = []
-    for n in snaps[-40:]:
-        mx, bx = mods(n, reg)
-        tot = lambda d: d.loc[target, col].sum() if all(t in d.index for t in target) else np.nan
-        r = {"run": ts(n), "Blend": tot(bx)}
-        r.update({LAB[kk]: tot(v[0]) for kk, v in mx.items()})
-        rows.append(r)
-    ev_df = pd.DataFrame(rows).set_index("run").dropna(how="all", axis=1)
-    fig = go.Figure()
-    for c in ev_df.columns:
-        fig.add_scatter(x=ev_df.index, y=ev_df[c], name=c, mode="lines+markers", line=dict(width=4 if c == "Blend" else 1.3, color="white" if c == "Blend" else None))
-    nv = np.nansum(nvals(nm, target))
+    fig, any_ = go.Figure(), False
+    for mk, rn in R.run_store(reg).items():
+        pts = [(init, d.loc[target, col].sum()) for init, (d, _) in rn.items() if all(t in d.index for t in target)]
+        if pts:
+            any_ = True
+            fig.add_scatter(x=[p[0] for p in pts], y=[p[1] for p in pts], name=LAB[mk], mode="lines+markers")
     if nm:
-        fig.add_hline(y=nv, line_dash="dot", line_color="#facc15", annotation_text="30Y normal")
-    fig.update_layout(height=360, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25), yaxis_title=f"{m} (week total)")
-    st.plotly_chart(fig, use_container_width=True)
-    b = ev_df["Blend"].dropna()
-    if len(b) > 1:
-        st.metric("Blend change since first run that covered this week", f"{b.iloc[-1] - b.iloc[0]:+.1f}", f"latest {b.iloc[-1]:.0f} vs first {b.iloc[0]:.0f}", delta_color="off")
-    st.caption("Each point is that run's forecast for the same target week. A steady slope means the models are trending; zig-zag means low confidence.")
+        fig.add_hline(y=float(np.nansum(nvals(nm, target))), line_dash="dot", line_color="#facc15", annotation_text="30Y normal")
+    fig.update_layout(height=360, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25), yaxis_title=f"{m} (week total)", xaxis_title="Model run (UTC init time)")
+    if any_:
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.info("No saved runs cover that whole week yet.")
+    st.caption("Each point is one distinct model run (by initialisation time) and its forecast for the same target dates. Unchanged data isn't counted as a new run.")
 
 # ---- regional anomaly map
 with t3:
@@ -194,28 +189,30 @@ with t5:
         st.dataframe(pd.DataFrame(alerts), hide_index=True, use_container_width=True)
         st.caption("Darker = more risk factors that day (snow, cold, heat, wind, heavy rain). Tap a cell for the details. Source: Open-Meteo 16-day + NWS.")
 
-# ---- brief
+# ---- brief (run vs run, same cycle 24h earlier)
 with t6:
-    prev = next((s for s in reversed(snaps[:-1]) if ts(s) <= ts(cur) - dt.timedelta(hours=20)), snaps[-2] if len(snaps) > 1 else None)
+    @st.cache_data(ttl=600)
+    def allstore():
+        return R.run_store_multi(regs)
+
+    store = allstore()
     out, shifts = [], []
     for r in regs:
-        b = mods(cur, r)[1]
-        if b.empty:
+        cr, pr, _ = R.pair(r, 24, store.get(r, {}))
+        if not cr:
             continue
-        p = mods(prev, r)[1] if prev else None
+        b = C.blend_daily({k: (v, {}) for k, v in cr.items()}, T.isoformat())
+        p = C.blend_daily({k: (v, {}) for k, v in pr.items()}, T.isoformat()) if pr else None
+        d12, d35 = [x for x in b.index if T.isoformat() <= x][:14], [x for x in b.index if T.isoformat() <= x][14:35]
         n_ = norm(r)
-        a12, a35 = b[col].iloc[:14].sum(), b[col].iloc[14:35].sum()
-        r12 = C.rev(b, p, list(b.index[:14]), col) if p is not None and not p.empty else None
-        r35 = C.rev(b, p, list(b.index[14:35]), col) if p is not None and not p.empty else None
-        an = a12 - np.nansum(nvals(n_, b.index[:14])) if n_ else None
+        a12, a35 = b.loc[d12, col].sum(), b.loc[d35, col].sum()
+        r12, r35 = R.rev_strict(b, p, d12, col), R.rev_strict(b, p, d35, col)
+        an = a12 - np.nansum(nvals(n_, d12)) if n_ else None
         f = lambda v, s="{:+.1f}": "n/a" if v is None else s.format(v)
         out.append(f"{r:<10} Wk1-2 {a12:5.0f} ({f(r12)}) | Wk3-5 {a35:5.0f} ({f(r35)}) | vs30Y Wk1-2 {f(an, '{:+.0f}')}")
         if r12 is not None:
             shifts.append((abs(r12), r, r12))
-    head = f"DEGREE-DAY BRIEF ({m}) | run {cur[:10]} {cur[11:13]}:{cur[13:]}Z" + (f" | rev vs {prev}" if prev else "")
+    head = f"DEGREE-DAY BRIEF ({m}) | latest model runs vs same cycle 24h earlier, same valid dates"
     tail = ["", "Biggest Wk1-2 shifts: " + ", ".join(f"{r} {v:+.1f}" for _, r, v in sorted(shifts, reverse=True)[:3])] if shifts else []
-    sd = {LAB[k]: v[0][col].iloc[:14].sum() for k, v in mm.items() if len(v[0]) >= 14}
-    if sd:
-        tail += [f"{reg} Wk1-2 model range: {min(sd, key=sd.get)} {min(sd.values()):.0f} to {max(sd, key=sd.get)} {max(sd.values()):.0f}"]
     st.code("\n".join([head, ""] + out + tail), language=None)
-    st.caption("Tap the copy icon on the box to paste the brief into a message or email.")
+    st.caption("Tap the copy icon on the box to paste the brief into a message or email. n/a = the 24h-earlier run isn't saved yet.")
