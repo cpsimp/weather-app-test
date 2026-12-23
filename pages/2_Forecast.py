@@ -28,7 +28,7 @@ def fx(lat, lon):
 
 regs = list(C.REG)
 reg = st.pills("Region", regs, default="PJM RTO", label_visibility="collapsed") or "PJM RTO"
-cities = [(p[0], p[1], CITY.get((p[0], p[1]), f"Point {i + 1}")) for i, p in enumerate(C.REG[reg]["pts"])]
+cities = C.pts(reg)
 city = st.pills("City", [c[2] for c in cities], default=cities[0][2], key=f"city_{reg}", label_visibility="collapsed") or cities[0][2]
 lat, lon, _ = next(c for c in cities if c[2] == city)
 t_now, t_map = st.tabs(["Now & outlook", "Weather map"])
