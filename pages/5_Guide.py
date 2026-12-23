@@ -111,8 +111,12 @@ Past day 15 only GEFS, GEPS and EC 46d reach, so weeks 3-6 lean on fewer models 
 **Runs and cycles.** Models start fresh forecasts at fixed times (00Z/12Z for most; 00Z/06Z/12Z/18Z for GEFS and AIFS). Z means UTC; 00Z is 7 pm Eastern (8 pm in summer),
 12Z is 7 am. A new run appears in the app a few hours after its start time. The app saves a snapshot four times a day and compares like with like (12Z vs 12Z, or 00Z vs 12Z).
 
-**Regions.** Each region is a few cities weighted by load: for example *PJM RTO* is Philadelphia 35%, Columbus 30%, Chicago 35%; *PJM East* leans to Philadelphia, Newark and DC.
-Temperatures are averaged with those weights first, then converted to degree-days.
+**Regions and weighting.** Every region is a set of cities. A **Weighting** switch at the top of each page (it follows you between pages) picks how they are combined:
+- **Load-weighted:** a few cities with hand-picked shares standing in for where demand is (for example PJM RTO = Philadelphia 35%, Columbus 30%, Chicago 35%).
+- **Population-weighted:** more cities weighted by approximate metro population (PJM RTO uses 11 cities from Chicago to Richmond; ConUS Gas uses 14 big metros coast to coast).
+- In both, degree-days are calculated **city by city and then weighted**, not by averaging temperatures first. That matters: a 20°F city and an 80°F city average to 50°F (15 HDD), but the true weighted HDD is 22.5.
+- Normals are built the same way, from each city's own 30-year and 10-year history, so forecast and normal always match.
+- Population weights are rough 2020-era metro figures, not an official dataset.
 """)
 
 # ------------------------------------------------------------------ numbers
@@ -182,13 +186,13 @@ with tabs[5]:
 
 **How it stays current.** A scheduled GitHub job saves a snapshot of every model and region four times a day (about 02, 08, 14 and 20 UTC) and records which model run each came from.
 That history powers *Run vs Run*, *Evolution* and the change columns. The ensemble P10/P90 section on *Summary* is fetched live, so it can differ slightly from the saved snapshots.
-The job can also open an issue on GitHub when the forecast shifts sharply between runs.
+Both weightings are saved in every snapshot. The job can also open an issue on GitHub when the forecast shifts sharply between runs.
 
 **Limits worth knowing**
 - A change column is blank until an earlier run exists. After a restart or a gap in snapshots, history takes a day or two to rebuild.
 - The data is a **free public feed that can lag the official model release by several hours**. It is a monitoring tool, not a real-time trading feed.
 - Run times are read from Open-Meteo when possible; otherwise they are inferred from the usual model schedule and labelled *inferred*.
-- Degree-days use a 65°F base and a handful of load-weighted cities per region. They approximate, but do not replace, your own weather-normalised load model.
+- Degree-days use a 65°F base and a limited set of cities per region (see Regions and weighting). They approximate, but do not replace, your own weather-normalised load model.
 - The blend weights are a judgement call, not a verified skill score. Look at the individual models when they disagree.
 - Not investment advice.
 """)
