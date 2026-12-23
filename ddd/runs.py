@@ -36,14 +36,14 @@ def label_init(mk, now):
     return infer_init(mk, now), "inferred"
 
 
-def run_store_multi(regs, limit=80):
+def run_store_multi(regs, limit=80, mode="load"):
     """{region: {model: {init: (daily DataFrame, source)}}}; unchanged forecasts are not counted as new runs."""
     out, last = {r: {mk: {} for mk in C.MODELS} for r in regs}, {}
     for name in C.list_snaps()[-limit:]:
         sn = C.load_snap(name)
         when = dt.datetime.strptime(name, "%Y-%m-%d_%H%M").replace(tzinfo=dt.timezone.utc)
         for reg in regs:
-            for mk, m in sn["data"].get(reg, {}).items():
+            for mk, m in C.snap_raw(sn, reg, mode).items():
                 df = pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]).dropna() if m else pd.DataFrame()
                 if df.empty:
                     continue
@@ -59,8 +59,8 @@ def run_store_multi(regs, limit=80):
     return {r: {mk: dict(sorted(v.items())) for mk, v in d.items() if v} for r, d in out.items()}
 
 
-def run_store(reg, limit=80):
-    return run_store_multi([reg], limit)[reg]
+def run_store(reg, limit=80, mode="load"):
+    return run_store_multi([reg], limit, mode)[reg]
 
 def find_prior(runs, latest, hours, tol=3):
     """Run initialised `hours` before `latest`: (init, df, 'exact'|'approx') or None. Never returns the latest itself."""
@@ -72,9 +72,9 @@ def find_prior(runs, latest, hours, tol=3):
     return (k, runs[k][0], "exact" if gap < 0.5 else "approx") if gap <= tol else None
 
 
-def pair(reg, hours, store=None):
+def pair(reg, hours, store=None, mode="load"):
     """Latest run per model and the run initialised `hours` earlier. Returns (cur, prior, info) dicts keyed by model."""
-    S = store if store is not None else run_store(reg)
+    S = store if store is not None else run_store(reg, mode=mode)
     cur, prv, info = {}, {}, {}
     for mk, rn in S.items():
         L = max(rn)
