@@ -12,7 +12,7 @@ START = C.today_est()
 def load(reg, start_iso):
     start, res, errs = dt.date.fromisoformat(start_iso), {}, []
     with ThreadPoolExecutor(3) as ex:
-        futs = {mk: ex.submit(C.fetch_model, reg, mk, start) for mk in C.MODELS}
+        futs = {mk: ex.submit(C.fetch_model_modes, reg, mk, start) for mk in C.MODELS}
     for mk, f in futs.items():
         try:
             res[mk] = f.result()
@@ -42,9 +42,9 @@ def indices():
 
 
 @st.cache_data(ttl=86400)
-def norms(reg):
+def norms(reg, mode):
     try:
-        return C.fetch_norm(reg)
+        return C.fetch_norm(reg, mode=mode)
     except Exception:
         return None
 
@@ -65,6 +65,7 @@ if st.sidebar.button("Refresh all data"):
     st.rerun()
 
 st.title("Degree-Day Desk")
+mode = ui.weighting()
 try:
     al = json.loads((C.DATA / "alerts.json").read_text())
     for a in al.get("alerts", []):
@@ -76,7 +77,8 @@ tab_m, tab_e, tab_i = st.tabs(["Models", "Events", "Indices"])
 
 # ---------------- models
 with tab_m:
-    models, errs, asof = load(reg, START.isoformat())
+    allm, errs, asof = load(reg, START.isoformat())
+    models = {mk: v[mode] for mk, v in allm.items()}
     for e in errs:
         st.warning(e)
     if not models or (sel != "blend" and sel not in models):
@@ -85,15 +87,15 @@ with tab_m:
     cd, cw = (C.blend_daily(models, START), C.blend_weeks(models)) if sel == "blend" else models[sel]
     prev, pm, cur_f = None, {}, {}
     if cmp != "None":
-        cur_r, prv_r, rinfo = R.pair(reg, dl[cmp])
+        cur_r, prv_r, rinfo = R.pair(reg, dl[cmp], mode=mode)
         cur_f = {k: (v, {}) for k, v in cur_r.items()}
         pm = {k: (v, {}) for k, v in prv_r.items()}
         cur_s = C.blend_daily(cur_f, START) if sel == "blend" else (cur_f[sel][0] if sel in cur_f else None)
         prev = C.blend_daily(pm, START) if sel == "blend" else (pm[sel][0] if sel in pm else None)
         with st.expander("Which runs are compared"):
             st.dataframe(pd.DataFrame([{"Model": C.MODELS[k][0], "Latest run": f"{v[0]:%b %d %HZ}", "Compared with": f"{v[1]:%b %d %HZ}" if v[1] else "–", "Match": v[2] or "none yet", "Cycle source": v[3]} for k, v in rinfo.items()]), hide_index=True, use_container_width=True)
-    nm = norms(reg)
-    st.caption(f"{reg} · {'Blend' if sel == 'blend' else C.MODELS[sel][0]} · data {asof} · compare: {cmp}")
+    nm = norms(reg, mode)
+    st.caption(f"{reg} · {C.MODES[mode]} · {'Blend' if sel == 'blend' else C.MODELS[sel][0]} · data {asof} · compare: {cmp}")
 
     rows, p1, p9, tl = [], ("h10" if hdd else "c10"), ("h90" if hdd else "c90"), ("cold" if hdd else "hot")
     for w in range(1, 7):
