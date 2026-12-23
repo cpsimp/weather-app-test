@@ -2,7 +2,7 @@
 import datetime as dt, json, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from ddd import core as C
+from ddd import core as C, runs as R
 
 KEEP = 150
 
@@ -29,7 +29,8 @@ def main():
                 out[reg][mk] = m
             else:
                 errs.append(err)
-    snap = dict(run=now.isoformat(), start=start.isoformat(), data=out, errors=errs)
+    runs = {mk: dict(zip(("init", "src"), (i.isoformat(), src))) for mk in C.MODELS for i, src in [R.label_init(mk, now)]}
+    snap = dict(run=now.isoformat(), start=start.isoformat(), data=out, errors=errs, runs=runs)
     name = f"{now:%Y-%m-%d_%H%M}"
     (C.DATA / "snapshots" / f"{name}.json").write_text(json.dumps(snap))
     for old in C.list_snaps()[:-KEEP]:
