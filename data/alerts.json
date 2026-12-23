@@ -1,1 +1,1 @@
-{"run": "2026-12-23T14:41:20.872309+00:00", "alerts": [{"region": "PJM DOM", "metric": "HDD", "rev": -11.5}, {"region": "NYISO", "metric": "HDD", "rev": 12.4}]}
+{"run": "2026-12-23T20:28:07.294464+00:00", "alerts": [{"region": "PJM DOM", "metric": "HDD", "rev": -13.9}, {"region": "NYISO", "metric": "HDD", "rev": -18.3}]}
