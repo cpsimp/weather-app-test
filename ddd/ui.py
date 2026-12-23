@@ -26,3 +26,21 @@ button[data-baseweb=tab]{padding:8px 14px;border-radius:10px 10px 0 0;font-weigh
 
 def theme():
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+def weighting():
+    """Weighting switch shown at the top of a page; the choice follows you across pages. Returns 'load' or 'pop'."""
+    from ddd import core as C
+    keys = list(C.MODES)
+    cur = st.session_state.get("_wm", "load")
+
+    def _set():
+        st.session_state["_wm"] = keys[[C.MODES[k] for k in keys].index(st.session_state["wm_w"])]
+
+    st.radio("Weighting", [C.MODES[k] for k in keys], index=keys.index(cur), horizontal=True, key="wm_w", on_change=_set,
+             help="Load-weighted: a few cities weighted by electrical/gas demand. Population-weighted: more cities weighted by metro population. "
+                  "Both weight degree-days city by city.")
+    if C._dir().name == "snapshots":
+        st.caption("⚠️ Saved run history is still the old method (temperature averaged across cities). Run the model-snapshot workflow to start the new history; "
+                   "run-over-run changes may show a small one-time step until then.")
+    return st.session_state.get("_wm", "load")
