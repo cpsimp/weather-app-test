@@ -81,15 +81,23 @@ with t2:
     wins = [(bd.index[i], bd.index[i + 6]) for i in range(0, max(0, len(bd) - 6), 7)]
     k = st.selectbox("Target week", range(len(wins)), index=min(1, len(wins) - 1), format_func=lambda i: f"{wins[i][0][5:]} to {wins[i][1][5:]}")
     target = list(bd.index[k * 7:k * 7 + 7])
+    lb = st.segmented_control("Run history", ["7d", "14d", "30d", "60d", "All"], default="30d", key="lb") or "30d"
+    lim = {"7d": 32, "14d": 60, "30d": 124, "60d": 244, "All": 1500}[lb]
+
+    @st.cache_data(ttl=900, show_spinner="Loading run history…")
+    def hist(r, n):
+        return R.run_store(r, n)
+
     fig, any_ = go.Figure(), False
-    for mk, rn in R.run_store(reg).items():
+    for mk, rn in hist(reg, lim).items():
         pts = [(init, d.loc[target, col].sum()) for init, (d, _) in rn.items() if all(t in d.index for t in target)]
         if pts:
             any_ = True
             fig.add_scatter(x=[p[0] for p in pts], y=[p[1] for p in pts], name=LAB[mk], mode="lines+markers")
     if nm:
         fig.add_hline(y=float(np.nansum(nvals(nm, target))), line_dash="dot", line_color="#facc15", annotation_text="30Y normal")
-    fig.update_layout(height=360, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25), yaxis_title=f"{m} (week total)", xaxis_title="Model run (UTC init time)")
+    fig.update_layout(height=380, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25), yaxis_title=f"{m} (week total)", xaxis_title="Model run (UTC init time)", hovermode="x unified")
+    fig.update_xaxes(tickformat="%b %d\n%HZ", rangeslider=dict(visible=True, thickness=.06))
     if any_:
         st.plotly_chart(fig, use_container_width=True)
     else:
@@ -105,14 +113,17 @@ with t3:
         if not n_:
             miss.append(r)
             continue
-        s = mods(cur, r)[1][col].iloc[:35]
-        z[r] = s.values - nvals(n_, s.index, 0 if which == "30Y" else 1)
-        xs = list(s.index)
+        s = mods(cur, r)[1][col]
+        s = s[s.index >= T.isoformat()].iloc[:35]
+        z[r] = pd.Series(s.values - nvals(n_, s.index, 0 if which == "30Y" else 1), index=s.index)
     if z:
-        zz = pd.DataFrame(z).T
+        zz = pd.DataFrame(z).T.sort_index(axis=1)
+        xs = list(zz.columns)
         cs = [[0, "#fb923c"], [.5, "#0f172a"], [1, "#38bdf8"]] if hdd else [[0, "#38bdf8"], [.5, "#0f172a"], [1, "#ef4444"]]
-        fig = go.Figure(go.Heatmap(z=zz.values, x=[d[5:] for d in xs], y=list(zz.index), colorscale=cs, zmid=0, colorbar=dict(title="DD/day")))
-        fig.update_layout(height=340, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0))
+        fig = go.Figure(go.Heatmap(z=zz.values, x=pd.to_datetime(xs), y=list(zz.index), colorscale=cs, zmid=0, colorbar=dict(title="DD/day"),
+                                   hovertemplate="%{y} %{x|%a %b %d}<br>%{z:+.1f} DD/day<extra></extra>"))
+        fig.update_layout(height=360, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0))
+        fig.update_xaxes(tickformat="%b %d", dtick=3 * 86400000, tickangle=-45, showgrid=False)
         st.plotly_chart(fig, use_container_width=True)
         st.caption(f"Daily {m} minus the {which} normal for the next 35 days. " + ("Blue = colder than normal." if hdd else "Red = hotter than normal."))
     if miss:
@@ -178,13 +189,14 @@ with t5:
         z[r] = sc
         lab = C.flag_days(fx).set_index("Date")["Risk"].to_dict()
         txt[r] = [lab.get(d[5:], "") for d in fx.date]
-        xs = [d[5:] for d in fx.date]
+        xs = list(fx.date)
         alerts.append({"Region": r, "NWS alert types": len(al), "Top alert": al[0]["Event"] if al else ""})
     if z:
         zz = pd.DataFrame(z).T
-        fig = go.Figure(go.Heatmap(z=zz.values, x=xs, y=list(zz.index), text=pd.DataFrame(txt).T.values, hovertemplate="%{y} %{x}<br>%{text}<extra></extra>",
+        fig = go.Figure(go.Heatmap(z=zz.values, x=pd.to_datetime(xs), y=list(zz.index), text=pd.DataFrame(txt).T.values, hovertemplate="%{y} %{x|%a %b %d}<br>%{text}<extra></extra>",
                                    colorscale=[[0, "#10192b"], [.2, "#facc15"], [.5, "#f97316"], [1, "#ef4444"]], zmin=0, zmax=6, showscale=False))
         fig.update_layout(height=340, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0))
+        fig.update_xaxes(tickformat="%b %d", dtick=2 * 86400000, tickangle=-45, showgrid=False)
         st.plotly_chart(fig, use_container_width=True)
         st.dataframe(pd.DataFrame(alerts), hide_index=True, use_container_width=True)
         st.caption("Darker = more risk factors that day (snow, cold, heat, wind, heavy rain). Tap a cell for the details. Source: Open-Meteo 16-day + NWS.")
