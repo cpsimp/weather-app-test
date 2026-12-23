@@ -5,6 +5,7 @@ from ddd import core as C, runs as R, ui
 st.set_page_config(page_title="Run vs run", page_icon="🔁", layout="wide")
 ui.theme()
 st.title("🔁 Run-vs-run model comparison")
+mode = ui.weighting()
 T = C.today_est()
 LAB = {k: v[0] for k, v in C.MODELS.items()}
 if not C.list_snaps():
@@ -18,11 +19,14 @@ col, hrs = m.lower(), dl[pick]
 
 
 @st.cache_data(ttl=600)
-def store(r):
-    return R.run_store(r)
+def store(r, md):
+    return R.run_store(r, mode=md)
 
 
-S = store(reg)
+S = store(reg, mode)
+if not S:
+    st.info(f"No {C.MODES[mode].lower()} snapshots saved yet. The next model-snapshot run creates them.")
+    st.stop()
 cur, prv, rows = {}, {}, []
 for mk, rn in S.items():
     L = max(rn)
@@ -72,7 +76,7 @@ with t2:
         return s.sum() if s.notna().all() else np.nan
 
     wk = pd.DataFrame({LAB[k]: [wsum(v, w) for w in weeks] for k, v in cur.items()}, index=wl).dropna(how="all", axis=1)
-    nm = C.fetch_norm(reg)
+    nm = C.fetch_norm(reg, mode=mode)
     wk["Mean"] = wk.mean(axis=1)
     if nm:
         i = 0 if m == "HDD" else 1
