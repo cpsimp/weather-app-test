@@ -1,0 +1,222 @@
+"""Precomputed data written by the snapshot job (no Streamlit). The app reads these files when they are fresh and falls back to live downloads otherwise.
+
+data/pre/odds.json    ensemble member totals per period (for the odds tables)
+data/pre/extras.json  daily lows/highs, gas basins, events + alerts, indices, wind & solar
+data/obs.json         observed daily mean temperature per city (shared by the scorecard and the storage-week tables)
+"""
+from __future__ import annotations
+import json, datetime as dt
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np, pandas as pd
+from . import core as C, trader as TR
+
+PERIODS = {"Days 1-7": (0, 7), "Days 8-14": (7, 14), "Days 1-14": (0, 14), "Days 15-21": (14, 21), "Days 22-28": (21, 28)}
+ODDS_MODELS = ("ecens", "aifs", "gefs", "geps")
+ZONES = ("PJM", "ERCOT")
+RENEW_MODELS = ("ecens", "aifs", "gefs")
+
+
+def _dir():
+    d = C.DATA / "pre"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def clean(x):
+    """JSON-safe: numpy -> python, NaN -> None."""
+    if isinstance(x, np.ndarray):
+        return clean(x.tolist())
+    if isinstance(x, (list, tuple)):
+        return [clean(v) for v in x]
+    if isinstance(x, dict):
+        return {str(k): clean(v) for k, v in x.items()}
+    if isinstance(x, (np.floating, float)):
+        return None if np.isnan(x) else round(float(x), 3)
+    if isinstance(x, np.integer):
+        return int(x)
+    return x
+
+
+def arr(x):
+    return np.array(x, dtype=float)
+
+
+# ---------------------------------------------------------------- odds (member totals)
+def member_periods(Tw, H, Cd):
+    """{period: {hdd: [per-member totals], cdd: [...]}} for members that cover the whole period."""
+    out = {}
+    for lab, (a, b) in PERIODS.items():
+        if Tw.shape[1] < b:
+            continue
+        keep = ~np.isnan(Tw[:, a:b]).any(1)
+        if keep.sum() < 5:
+            continue
+        out[lab] = {"hdd": [round(float(v), 1) for v in H[keep, a:b].sum(1)], "cdd": [round(float(v), 1) for v in Cd[keep, a:b].sum(1)]}
+    return out
+
+
+def write_odds(odds, T, now):
+    """odds: {mode: {reg: {mk: member_periods}}}"""
+    (_dir() / "odds.json").write_text(json.dumps(dict(T=T.isoformat(), run=now.isoformat(), data=odds)))
+
+
+def pooled_from(models, lab, col):
+    """Same pooling as trader.pooled (each model equal weight) from stored member totals: (vals, wts, used)."""
+    vals, wts, used = [], [], []
+    for mk, per in models.items():
+        if lab in per:
+            x = np.array(per[lab][col], float)
+            if len(x):
+                vals.append(x); wts.append(np.full(len(x), 1 / len(x))); used.append(mk)
+    if not vals:
+        return None, None, []
+    return np.concatenate(vals), np.concatenate(wts), used
+
+
+# ---------------------------------------------------------------- observed temperatures
+def all_cities():
+    return list(dict.fromkeys(c for r in C.REG for c in C.cities(r)))
+
+
+def fetch_obs(T, since):
+    """Daily mean temperature per city from `since` to yesterday (archive, then the forecast API's past days for the newest week)."""
+    cs = all_cities()
+    P = [(*C.CITIES[c], c) for c in cs]
+    base = dict(daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=C.TZ)
+    arch_end = T - dt.timedelta(days=6)
+    series = [[] for _ in cs]
+    if since <= arch_end:
+        raw = C.get_multi(C.ARCH, dict(base, start_date=since.isoformat(), end_date=arch_end.isoformat()), P)
+        for i, it in enumerate(raw):
+            series[i].append(pd.Series(it["daily"]["temperature_2m_mean"], index=it["daily"]["time"], dtype=float))
+    raw = C.get_multi(C.FCST, dict(base, past_days=7, forecast_days=1), P)
+    for i, it in enumerate(raw):
+        series[i].append(pd.Series(it["daily"]["temperature_2m_mean"], index=it["daily"]["time"], dtype=float))
+    out = {}
+    for c, parts in zip(cs, series):
+        s = pd.concat(parts)
+        s = s[~s.index.duplicated(keep="last")].sort_index()
+        s = s[(s.index < T.isoformat()) & (s.index >= since.isoformat())]
+        out[c] = {d: (None if np.isnan(v) else round(float(v), 1)) for d, v in s.items()}
+    return dict(T=T.isoformat(), **{"from": since.isoformat(), "through": (T - dt.timedelta(days=1)).isoformat()}, cities=out)
+
+
+def write_obs(obs):
+    (C.DATA / "obs.json").write_text(json.dumps(obs))
+
+
+def actual_from_obs(reg, start_iso, mode, T, obs):
+    """Weighted observed HDD/CDD from the saved city temperatures, or None if the file doesn't cover the request."""
+    if not obs or obs.get("from", "9") > start_iso or obs.get("through", "0") < (T - dt.timedelta(days=1)).isoformat():
+        return None
+    cs = C.cities(reg)
+    if any(c not in obs["cities"] for c in cs):
+        return None
+    days = sorted(set().union(*[set(obs["cities"][c]) for c in cs]))
+    days = [d for d in days if start_iso <= d < T.isoformat()]
+    if not days:
+        return None
+    X = np.array([[np.nan if obs["cities"][c].get(d) is None else obs["cities"][c][d] for d in days] for c in cs], float)[:, None, :]
+    _, h, c_ = C.weigh(X, C.wvec(reg, mode))
+    return pd.DataFrame({"hdd": h[0], "cdd": c_[0]}, index=days)
+
+
+# ---------------------------------------------------------------- extras
+def _ext(reg, start):
+    out = {m: {"low": [], "high": []} for m in C.MODES}
+    parts = {m: {} for m in C.MODES}
+    for mk in ("ecens", "gefs"):
+        try:
+            t, mm = TR.fetch_extremes_modes(reg, mk, start)
+            for m in C.MODES:
+                parts[m][mk] = (t, *mm[m])
+        except Exception:
+            pass
+    for m in C.MODES:
+        if parts[m]:
+            out[m]["low"] = TR.extremes_frame(parts[m], False).to_dict("records")
+            out[m]["high"] = TR.extremes_frame(parts[m], True).to_dict("records")
+    return reg, out
+
+
+def _events(reg):
+    fx, al = C.fetch_events(reg)
+    return reg, {"fx": fx.to_dict("records"), "al": al}
+
+
+def _renew(job):
+    zone, mk, start = job
+    d, w, s = TR.fetch_renew(zone, mk, start)
+    return zone, mk, {"dates": list(d), "wind": w, "solar": s}
+
+
+def build_extras(T, now, log=print):
+    """Each section is independent: one failure leaves the others (and the app's live fallback) intact."""
+    ex = {"T": T.isoformat(), "run": now.isoformat()}
+    secs = {}
+
+    def sec(name, fn):
+        try:
+            ex[name] = fn()
+            secs[name] = "ok"
+        except Exception as e:
+            secs[name] = f"failed: {str(e)[:80]}"
+        log("pre", name, secs[name], flush=True)
+
+    def ext_all():
+        with ThreadPoolExecutor(3) as p:
+            return dict(p.map(lambda r: _ext(r, T), C.REG))
+
+    def events_all():
+        out = {}
+        with ThreadPoolExecutor(3) as p:
+            for fut in [p.submit(_events, r) for r in C.REG]:
+                try:
+                    r, v = fut.result()
+                    out[r] = v
+                except Exception:
+                    pass
+        if not out:
+            raise RuntimeError("no regions")
+        return out
+
+    def basins():
+        t, lows, snow, gust = TR.fetch_basins()
+        return {"t": t, "lows": lows, "snow": snow, "gust": gust}
+
+    def idx():
+        series, errs = {}, []
+        for k in C.IDX:
+            try:
+                series[k] = C.fetch_index(k).to_dict()
+            except Exception as e:
+                errs.append(str(e)[:60])
+        if not series:
+            raise RuntimeError("; ".join(errs))
+        try:
+            oni = C.fetch_oni()
+        except Exception:
+            oni = None
+        return {"series": series, "oni": oni}
+
+    def renew():
+        out = {}
+        jobs = [(z, mk, T) for z in ZONES for mk in RENEW_MODELS]
+        for j in jobs:
+            try:
+                z, mk, v = _renew(j)
+                out.setdefault(z, {})[mk] = v
+            except Exception as e:
+                log("pre renew", j[0], j[1], str(e)[:60])
+        if not out:
+            raise RuntimeError("no zone returned data")
+        return out
+
+    sec("ext", ext_all)
+    sec("events", events_all)
+    sec("basins", basins)
+    sec("idx", idx)
+    sec("renew", renew)
+    ex["status"] = secs
+    (_dir() / "extras.json").write_text(json.dumps(clean(ex)))
+    return secs
