@@ -65,6 +65,8 @@ rows = []
 for rel, present, fresh, run in D.pre_status():
     rows.append({"File": rel, "Saved": "yes" if present else "no", "Used by pages": "yes (fresh)" if fresh else ("no (stale, using live data)" if present else "no (using live data)"), "Written": (run or "")[:16]})
 st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+have, total, old = D.hist_status()
+st.markdown(f"**Analog history:** {have} of {total} cities saved" + (f" (oldest ends {old})" if old else "") + ". The job adds several per run, then only tops them up monthly.")
 st.caption("Written by the snapshot job. Pages fall back to live downloads when a file is missing or from an earlier day. score.json is never treated as stale because the scorecard only changes slowly.")
 
 st.subheader("Tools")
