@@ -3,7 +3,7 @@ import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, streamlit as st
 import json
-from . import core as C, runs as R, trader as TR, pre as PRE, score as SC, analog as AN
+from . import core as C, runs as R, trader as TR, pre as PRE, score as SC, analog as AN, hist as HI
 
 REGS = list(C.REG)
 
@@ -242,10 +242,14 @@ def extreme_frames(reg, mode):
     return {"low": TR.extremes_frame(ex, False), "high": TR.extremes_frame(ex, True)}
 
 
-@st.cache_data(ttl=86400, show_spinner="Loading 35 years of history (first time takes a while)…")
+@st.cache_data(ttl=600, show_spinner=False)
 def hist_dd(reg, mode):
-    """Observed weighted daily HDD/CDD from 1991 to yesterday, for the analog finder."""
-    return C.actual_dd(reg, "1991-01-01", mode, today())
+    """Weighted daily HDD/CDD since 1991 from the saved history files (None until every city of the region has been saved)."""
+    return HI.region_dd(reg, mode, today(), _pre("obs.json", fresh=False))
+
+
+def hist_status():
+    return HI.status(today())
 
 
 def desk(mode, col, hours):
@@ -253,29 +257,18 @@ def desk(mode, col, hours):
     return TR.desk(REGS, store_all(mode), mode, T, col, hours, lambda r: norm(r, mode))
 
 
-@st.cache_data(ttl=86400, show_spinner="Loading AO / NAO / PNA history…")
+@st.cache_data(ttl=3600, show_spinner=False)
 def idx_hist():
-    """{name: daily Series since 1950} for the indices that could be downloaded, plus a list of problems."""
-    out, errs = {}, []
-    for k in AN.IDX_NAMES:
-        try:
-            out[k] = AN.fetch_index_history(k)
-        except Exception as e:
-            errs.append(str(e)[:80])
-    return out, errs
+    """({name: daily Series since 1991}, problems) from the saved history file."""
+    out = HI.load_indices()
+    return out, ([] if out else ["AO / NAO / PNA history has not been saved yet"])
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False)
 def oni_table():
-    try:
-        return AN.fetch_oni_table()
-    except Exception:
-        return None
+    return HI.load_oni()
 
 
-@st.cache_data(ttl=86400, show_spinner="Loading 35 years of snowfall and precipitation…")
+@st.cache_data(ttl=3600, show_spinner=False)
 def wx_hist(reg, mode):
-    try:
-        return AN.fetch_wx(reg, today(), mode)
-    except Exception:
-        return None
+    return HI.region_wx(reg, mode, today(), _pre("obs.json", fresh=False))
