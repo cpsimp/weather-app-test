@@ -1,7 +1,7 @@
 import datetime as dt, json
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, plotly.graph_objects as go, streamlit as st
-from ddd import core as C, runs as R, ui
+from ddd import core as C, runs as R, ui, trader as TR
 
 st.set_page_config(page_title="Degree-Day Desk", page_icon="🌡️", layout="wide")
 ui.theme()
@@ -73,7 +73,34 @@ try:
 except Exception:
     pass
 
-tab_m, tab_e, tab_i = st.tabs(["Models", "Events", "Indices"])
+# ---------------- desk strip (all regions, from saved runs)
+@st.cache_data(ttl=600, show_spinner=False)
+def all_store(md):
+    return R.run_store_multi(regs, mode=md)
+
+
+with st.expander("Desk strip: all regions, next 14 days", expanded=True):
+    dk1, dk2 = st.columns([1, 2])
+    dmet = dk1.radio("Strip metric", ["HDD", "CDD"], index=0 if START.month in (10, 11, 12, 1, 2, 3, 4) else 1, horizontal=True, key="dmet")
+    dhrs = dl[cmp] or 24
+    dk2.caption(f"Latest run vs the run {dhrs}h earlier, same dates. Models columns count how many moved by more than 3 degree-days.")
+    try:
+        dsk = TR.desk(regs, all_store(mode), mode, START, dmet.lower(), dhrs, lambda r: norms(r, mode))
+    except Exception as e:
+        dsk = None
+        st.caption(f"Desk strip unavailable: {str(e)[:80]}")
+    if dsk is not None and len(dsk):
+        fm = {c: "{:+.0f}" for c in dsk.columns if c.startswith("vs") or c.startswith("Δ")} | {"Next 14d": "{:.0f}"}
+        st.dataframe(dsk.style.format(fm, na_rep="n/a"), hide_index=True, use_container_width=True)
+        mv = dsk.dropna(subset=[c for c in dsk.columns if c.startswith("Δ")]).copy()
+        if len(mv):
+            c0 = [c for c in mv.columns if c.startswith("Δ")][0]
+            top = mv.loc[mv[c0].abs().idxmax()]
+            st.markdown(f"**Biggest mover:** {top['Region']}: {top['Read']}")
+    elif dsk is not None:
+        st.caption("No saved runs for this weighting yet.")
+
+tab_m, tab_t, tab_e, tab_i = st.tabs(["Models", "Trader", "Events", "Indices"])
 
 # ---------------- models
 with tab_m:
@@ -163,6 +190,135 @@ with tab_m:
             st.metric("Avg daily load change vs prior run", f"{r12 / 14 * g:+.2f} (Wk 1-2)", f"{r15 / 35 * g:+.2f} (Wk 1-5)" if not pd.isna(r15) else None, delta_color="off")
         else:
             st.caption("Enter GW per degree-day and pick a comparison.")
+
+
+# ---------------- trader tools
+with tab_t:
+    bdl = C.blend_daily(models, START)
+    colm = m  # 'hdd' or 'cdd'
+
+    @st.cache_data(ttl=3600, show_spinner="Loading season-to-date actuals…")
+    def actual(r, s_iso, md):
+        return C.actual_dd(r, s_iso, md, START)
+
+    @st.cache_data(ttl=3600, show_spinner="Loading ensemble members…")
+    def members_(r, md, start_iso):
+        return TR.ens_members(r, ["ecens", "aifs", "gefs", "geps"], md, dt.date.fromisoformat(start_iso))
+
+    @st.cache_data(ttl=3600, show_spinner="Loading daily highs and lows…")
+    def extremes_(r, md, start_iso):
+        out = {}
+        for mk in ("ecens", "gefs"):
+            try:
+                out[mk] = TR.fetch_extremes(r, mk, dt.date.fromisoformat(start_iso), md)
+            except Exception:
+                pass
+        return out
+
+    @st.cache_data(ttl=3600, show_spinner="Loading basin forecasts…")
+    def basins_():
+        return TR.fetch_basins()
+
+    st.subheader(f"{reg}: {M} by EIA storage week and month")
+    per = TR.periods(START)
+    try:
+        act = actual(reg, TR.earliest_start(per).isoformat(), mode) if TR.earliest_start(per) < START else None
+    except Exception as e:
+        act = None
+        st.caption(f"Observed days unavailable ({str(e)[:60]}); totals use forecast days only.")
+    pf = TR.period_frame(per, bdl, act, nm, START, colm)
+    if len(pf):
+        fm = {c: "{:.0f}" for c in ("Observed", "Forecast", "Total", "Normal 30Y", "Normal 10Y")} | {c: "{:+.0f}" for c in ("vs 30Y", "vs 10Y")}
+        st.dataframe(pf.style.format({k: v for k, v in fm.items() if k in pf.columns}, na_rep="–"), hide_index=True, use_container_width=True)
+        st.caption("Storage weeks run Saturday to Friday and the EIA report comes the following Thursday. Months are observed days so far plus the blended forecast; "
+                   "'Days' shows how many days are covered (later periods may be partial because the models run out). vs-normal compares only the covered days.")
+
+    st.subheader("Odds of exceeding a number")
+    E = members_(reg, mode, START.isoformat())
+    spans = {"Days 1-7": (0, 7), "Days 8-14": (7, 14), "Days 1-14": (0, 14), "Days 15-21": (14, 21), "Days 22-28": (21, 28), "Days 1-28": (0, 28)}
+    c1, c2 = st.columns(2)
+    sp = c1.selectbox("Period", list(spans), index=2)
+    a_, b_ = spans[sp]
+    vals, wts, used = TR.pooled(E, a_, b_, colm) if E else (None, None, [])
+    if vals is None:
+        st.info("No ensemble covers that whole period (or data is unavailable right now).")
+    else:
+        lo, md_, hi = (TR.wpct(vals, wts, q) for q in (10, 50, 90))
+        thr = c2.number_input(f"Threshold ({M} total)", value=float(round(md_)), step=5.0)
+        k = st.columns(4)
+        k[0].metric("P(above threshold)", f"{TR.exceed(vals, wts, thr):.0f}%")
+        k[1].metric("P10", f"{lo:.0f}")
+        k[2].metric("Median", f"{md_:.0f}")
+        k[3].metric("P90", f"{hi:.0f}")
+        fg = go.Figure(go.Histogram(x=vals, nbinsx=24, histnorm="probability", marker_color="#38bdf8" if hdd else "#fb923c"))
+        fg.add_vline(x=thr, line_color="white", line_dash="dash")
+        if nm:
+            idx = (0 if hdd else 1)
+            nv = [nm[(START + dt.timedelta(days=j)).isoformat()[5:]][idx] for j in range(a_, b_) if (START + dt.timedelta(days=j)).isoformat()[5:] in nm]
+            fg.add_vline(x=sum(nv), line_color="#facc15", line_dash="dot", annotation_text="30Y normal")
+        fg.update_layout(height=260, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), xaxis_title=f"{M} total, {sp}", yaxis_title="share of members", bargap=.05)
+        st.plotly_chart(fg, use_container_width=True)
+        st.caption("Built from every ensemble member of " + ", ".join(C.MODELS[u][0] for u in used) + " covering the whole period, each model weighted equally. "
+                   "Treat it as the models' own odds, not a calibrated probability.")
+
+    st.subheader("Peak-load temperatures: daily lows and highs")
+    X = extremes_(reg, mode, START.isoformat())
+    if X:
+        hot = not hdd
+        ef = TR.extremes_frame(X, hot)
+        if len(ef):
+            fx2 = go.Figure()
+            xs = pd.to_datetime(ef.date)
+            fx2.add_scatter(x=xs, y=ef.p90, line=dict(width=0), showlegend=False, hoverinfo="skip")
+            fx2.add_scatter(x=xs, y=ef.p10, line=dict(width=0), fill="tonexty", fillcolor="rgba(148,163,184,.25)", name="P10-P90")
+            fx2.add_scatter(x=xs, y=ef["mean"], name="Mean", line=dict(color="white", width=3))
+            fx2.add_scatter(x=xs, y=ef.extreme, name="Coldest member" if not hot else "Hottest member", line=dict(color="#38bdf8" if not hot else "#ef4444", dash="dot"))
+            fx2.add_hline(y=32 if not hot else 95, line_color="#facc15", line_dash="dash")
+            fx2.update_layout(height=320, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25),
+                              yaxis_title="°F (weighted across the region's cities)", hovermode="x unified")
+            fx2.update_xaxes(tickformat="%a %b %d", dtick=2 * 86400000, tickangle=-45)
+            st.plotly_chart(fx2, use_container_width=True)
+            i0 = ef["extreme"].idxmax() if hot else ef["extreme"].idxmin()
+            st.caption(("Daily HIGHS" if hot else "Daily LOWS") + f", EC ENS + GEFS members pooled. Most extreme single member: {ef.at[i0, 'extreme']:.0f}°F on {ef.at[i0, 'date']}. "
+                       "Morning lows drive winter peak load and afternoon highs drive summer peak. Dashed line = " + ("95°F" if hot else "32°F") + ".")
+    else:
+        st.caption("Daily high/low members unavailable right now.")
+
+    st.subheader("Gas production freeze-off watch (next 16 days)")
+    try:
+        bt, lows, snow, gust = basins_()
+        names = list(TR.BASINS)
+        with st.expander("Freeze thresholds by basin (my default estimates, editable)"):
+            ed = st.data_editor(TR.basin_defaults(), hide_index=True, use_container_width=True, disabled=["Basin", "Confidence"], key="frz_tbl")
+            st.caption("Onset = forecast low where freeze-offs typically start; severe = where losses typically get large. Only the Permian range is directly from published analysis "
+                       "(SynMax: Midland lows of 20-35F, accelerating below 20F). The others are my estimates calibrated to Uri (2021), Elliott (2022) and Heather (2024), "
+                       "and Bcf/d are rough 2025 figures. Duration, wind, ice and power outages matter as much as the number, so use this to prioritise, not to size a position.")
+        on, sev, bc = (ed[c].astype(float).values for c in ("Onset low °F", "Severe low °F", "Bcf/d (approx)"))
+        hm = go.Figure(go.Heatmap(z=lows - on[:, None], x=pd.to_datetime(bt), y=names, customdata=lows, zmin=-25, zmax=25,
+                                  colorscale=[[0, "#7c3aed"], [.4, "#38bdf8"], [.5, "#1e293b"], [1, "#fb923c"]],
+                                  hovertemplate="%{y} %{x|%a %b %d}<br>low %{customdata:.0f}°F (%{z:+.0f} vs onset)<extra></extra>", colorbar=dict(title="Low vs onset °F")))
+        hm.update_layout(height=300, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0))
+        hm.update_xaxes(tickformat="%b %d", dtick=2 * 86400000, tickangle=-45)
+        st.plotly_chart(hm, use_container_width=True)
+        e_on, e_sev = TR.exposed(lows, on, bc), TR.exposed(lows, sev, bc)
+        p1, p2 = int(np.nanargmax(e_on)), int(np.nanargmax(e_sev))
+        k = st.columns(4)
+        k[0].metric("Peak production at/below onset", f"{e_on[p1]:.0f} Bcf/d", f"{bt[p1][5:]}", delta_color="off")
+        k[1].metric("Peak at/below severe", f"{e_sev[p2]:.0f} Bcf/d", f"{bt[p2][5:]}" if e_sev[p2] > 0 else "none", delta_color="off")
+        k[2].metric("Days any basin at onset", f"{int((e_on > 0).sum())}")
+        k[3].metric("Share of ~105 Bcf/d at peak", f"{e_on[p1] / bc.sum() * 100:.0f}%")
+        fb = go.Figure()
+        fb.add_bar(x=pd.to_datetime(bt), y=e_on, name="At/below onset", marker_color="#38bdf8")
+        fb.add_bar(x=pd.to_datetime(bt), y=e_sev, name="At/below severe", marker_color="#7c3aed")
+        fb.update_layout(barmode="overlay", height=230, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), yaxis_title="Bcf/d exposed", legend=dict(orientation="h", y=-.3))
+        fb.update_xaxes(tickformat="%b %d", dtick=2 * 86400000, tickangle=-45)
+        st.plotly_chart(fb, use_container_width=True)
+        bs = TR.basin_summary(bt, lows, on, sev, bc, names)
+        st.dataframe(bs.style.format({"Bcf/d": "{:.1f}", "Onset °F": "{:.0f}", "Severe °F": "{:.0f}", "Coldest low": "{:.0f}"}), hide_index=True, use_container_width=True)
+        st.caption("Exposed = production in basins whose forecast low is at or below that basin's threshold that day. A deterministic forecast at one point per basin; "
+                   "several days in a row at or below onset (see Longest run) is what usually produces real losses.")
+    except Exception as e:
+        st.caption(f"Basin forecast unavailable: {str(e)[:80]}")
 
 # ---------------- events
 with tab_e:
