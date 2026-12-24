@@ -79,26 +79,30 @@ def all_cities():
 
 
 def fetch_obs(T, since):
-    """Daily mean temperature per city from `since` to yesterday (archive, then the forecast API's past days for the newest week)."""
+    """Daily mean temperature, precipitation and snowfall per city from `since` to yesterday (archive, then the forecast API's past days for the newest week)."""
     cs = all_cities()
     P = [(*C.CITIES[c], c) for c in cs]
-    base = dict(daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=C.TZ)
+    VARS = ("temperature_2m_mean", "precipitation_sum", "snowfall_sum")
+    base = dict(daily=",".join(VARS), temperature_unit="fahrenheit", precipitation_unit="inch", timezone=C.TZ)
     arch_end = T - dt.timedelta(days=6)
-    series = [[] for _ in cs]
+    series = {v: [[] for _ in cs] for v in VARS}
+    raws = []
     if since <= arch_end:
-        raw = C.get_multi(C.ARCH, dict(base, start_date=since.isoformat(), end_date=arch_end.isoformat()), P)
+        raws.append(C.get_multi(C.ARCH, dict(base, start_date=since.isoformat(), end_date=arch_end.isoformat()), P))
+    raws.append(C.get_multi(C.FCST, dict(base, past_days=7, forecast_days=1), P))
+    for raw in raws:
         for i, it in enumerate(raw):
-            series[i].append(pd.Series(it["daily"]["temperature_2m_mean"], index=it["daily"]["time"], dtype=float))
-    raw = C.get_multi(C.FCST, dict(base, past_days=7, forecast_days=1), P)
-    for i, it in enumerate(raw):
-        series[i].append(pd.Series(it["daily"]["temperature_2m_mean"], index=it["daily"]["time"], dtype=float))
-    out = {}
-    for c, parts in zip(cs, series):
-        s = pd.concat(parts)
-        s = s[~s.index.duplicated(keep="last")].sort_index()
-        s = s[(s.index < T.isoformat()) & (s.index >= since.isoformat())]
-        out[c] = {d: (None if np.isnan(v) else round(float(v), 1)) for d, v in s.items()}
-    return dict(T=T.isoformat(), **{"from": since.isoformat(), "through": (T - dt.timedelta(days=1)).isoformat()}, cities=out)
+            for v in VARS:
+                series[v][i].append(pd.Series(it["daily"][v], index=it["daily"]["time"], dtype=float))
+    res = {v: {} for v in VARS}
+    for v in VARS:
+        for c, parts in zip(cs, series[v]):
+            s = pd.concat(parts)
+            s = s[~s.index.duplicated(keep="last")].sort_index()
+            s = s[(s.index < T.isoformat()) & (s.index >= since.isoformat())]
+            res[v][c] = {d: (None if np.isnan(x) else round(float(x), 2 if v != "temperature_2m_mean" else 1)) for d, x in s.items()}
+    return dict(T=T.isoformat(), **{"from": since.isoformat(), "through": (T - dt.timedelta(days=1)).isoformat()},
+                cities=res["temperature_2m_mean"], precip=res["precipitation_sum"], snow=res["snowfall_sum"])
 
 
 def write_obs(obs):
