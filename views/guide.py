@@ -17,9 +17,9 @@ how it changed since the last model run, and which weather risks matter for powe
 heating (HDD) or cooling (CDD) people will need.
 
 **How the app is laid out** (the menu runs across the top)
-- **Desk:** *Today* (the one-glance page), *Models* (region and model detail with normals) and *Run vs Run* (what changed since the last run).
+- **Desk:** *Today* (the one-glance page), *Models* (region and model detail with normals), *Run vs Run* (what changed since the last run) and *Scorecard* (which models have actually been right).
 - **Trader:** *Trader tools* (storage weeks, odds of exceeding a number, peak-load temperatures, gas freeze-off watch, wind and solar).
-- **Weather:** *Weather Lab* (horizons, evolution, anomaly map, season, risk map, brief) and *Forecast* (everyday city weather and map).
+- **Weather:** *Weather Lab* (horizons, evolution, anomaly map, season, risk map, brief) *Forecast* (everyday city weather and map) and *Analogs* (past years that looked like now).
 - **Reference:** *Summary* (printable), this *Guide*, and *Status* (is the data fresh and healthy?).
 
 **Your selections follow you.** Region, HDD/CDD and Weighting are shared, so pick PJM West and CDD once and every page uses them.
@@ -44,6 +44,27 @@ with tabs[1]:
 - **Four headline cards:** PJM RTO and ConUS Gas next-14-day degree-days vs the 30-year normal, the biggest mover since the earlier run, and how many models agree for PJM RTO.
 - **Desk strip:** one row per region: next-14-day total, difference from the 30-year normal, change vs the run 12 or 24 hours earlier (same dates), how many models moved colder or milder (more than 3 degree-days counts as a move), and a plain-English read.
 - **Gas & power watch:** ConUS Gas storage weeks vs normal, peak gas production exposed to freeze-offs, and PJM wind with any "cold & calm" days. These pull live data, so they load a moment after the top of the page.
+""")
+    with st.expander("Scorecard"):
+        st.markdown("""
+Every saved forecast day is later compared with what was observed. Pick a region, metric and weighting, then switch between three views:
+- **Model skill:** average miss (mean abs error), bias (positive = too many degree-days) and RMSE for each model by lead week, with sample counts. Green marks the best model per week. A sentence list calls out the largest biases.
+- **Blend weights:** the standard weights next to **skill-tuned** weights (half standard, half proportional to 1 / mean-squared-error). A model's weight only moves once it has 40+ scored days in that lead week. Turn on *Skill-tuned* on Today to see the whole outlook with these weights.
+- **Backtest:** weights learned on the older 60% of recent snapshots, scored on the newer 40%. Early on there is too little history, so treat it as a sanity check.
+""")
+    with st.expander("Analogs"):
+        st.markdown("""
+Finds the past years (1991 on) that look most like now, then shows what happened in weeks 3-6. **Match on** chooses what "look like" means:
+- **Temperature path:** the last 3 weeks of observed degree-day anomalies plus the next 2 weeks of the blend.
+- **AO / NAO / PNA:** the average of each index over the past window and over the forecast window (CPC daily indices since 1950).
+- **ENSO:** the Oceanic Niño Index for the same month.
+- **Snow & precip:** trailing 30-day snowfall and precipitation in the region (heaviest-weighted cities).
+Presets: *Temperature only* (the original method), *Balanced*, *Circulation focus*, or *Custom* sliders.
+- **Cards:** average anomaly by week among the analogs and the share that ran colder (HDD) or hotter (CDD) than normal. The base-rate line tells you what a coin flip looks like.
+- **Table and Why they matched:** each analog year, its overall match score, how close each ingredient was (0 = identical, about 1 = a typical year-to-year gap), and the actual AO / NAO / PNA, ONI, snow and precip values next to today's.
+- **Paths:** cumulative anomaly lines. The white line is now; the lines to its right are what each analog did next.
+- **If an ingredient can't be downloaded** (for example the CPC history file), the page says so and matches on the rest.
+- **Limits:** no stratosphere, MJO or sea-ice information, a small sample, and a warmer climate than 1991. The spread matters more than the mean.
 """)
     with st.expander("Models"):
         st.markdown("""
@@ -208,13 +229,13 @@ with tabs[5]:
 
 **How it stays current.** A scheduled GitHub job saves a snapshot of every model and region four times a day (about 02, 08, 14 and 20 UTC) and records which model run each came from.
 That history powers *Run vs Run*, *Evolution* and the change columns. The ensemble P10/P90 section on *Summary* is fetched live, so it can differ slightly from the saved snapshots.
-Both weightings are saved in every snapshot. The job can also open an issue on GitHub when the forecast shifts sharply between runs.
+Both weightings are saved in every snapshot. The same job also precomputes the heavier panels (odds, peak temperatures, events, indices, wind and solar, gas basins), the observed temperatures, and the model scorecard, so pages open fast. If those files are missing or old, the pages fall back to live downloads. The Status page shows which are fresh. The job can also open an issue on GitHub when the forecast shifts sharply between runs.
 
 **Limits worth knowing**
 - A change column is blank until an earlier run exists. After a restart or a gap in snapshots, history takes a day or two to rebuild.
 - The data is a **free public feed that can lag the official model release by several hours**. It is a monitoring tool, not a real-time trading feed.
 - Run times are read from Open-Meteo when possible; otherwise they are inferred from the usual model schedule and labelled *inferred*.
 - Degree-days use a 65°F base and a limited set of cities per region (see Regions and weighting). They approximate, but do not replace, your own weather-normalised load model.
-- The blend weights are a judgement call, not a verified skill score. Look at the individual models when they disagree.
+- The standard blend weights are a judgement call. The Scorecard page measures how each model has actually done and can tune them, but only after enough history builds up. Look at the individual models when they disagree.
 - Not investment advice.
 """)
