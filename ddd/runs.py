@@ -91,3 +91,4 @@ def rev_strict(cur, prev, dates, col):
     if cur is None or prev is None or not all(d in cur.index and d in prev.index for d in dates):
         return None
     return float(sum(cur.at[d, col] - prev.at[d, col] for d in dates))
+
