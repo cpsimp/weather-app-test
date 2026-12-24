@@ -93,8 +93,8 @@ def exceed(vals, wts, thr):
 
 
 # ---------------------------------------------------------------- peak-load temperatures (daily lows / highs)
-def fetch_extremes(reg, mk, start, mode):
-    """Weighted daily min and max temperature per ensemble member: (times, mins[member, day], maxs[member, day])."""
+def fetch_extremes_modes(reg, mk, start):
+    """One download -> (times, {mode: (mins[member, day], maxs[member, day])}) for both weightings."""
     _, days, kind, mid = C.MODELS[mk]
     end = (start + dt.timedelta(days=days - 1)).isoformat()
     raw = C.get_multi(C.ENS, dict(temperature_unit="fahrenheit", timezone=C.TZ, daily="temperature_2m_min,temperature_2m_max",
@@ -103,13 +103,20 @@ def fetch_extremes(reg, mk, start, mode):
     kmin = sorted(k for k in d0 if k.startswith("temperature_2m_min"))
     kmax = sorted(k for k in d0 if k.startswith("temperature_2m_max"))
     arr = lambda ks: np.array([[[np.nan if v is None else v for v in it["daily"][k]] for k in ks] for it in raw], float)  # city, member, day
-    w = C.wvec(reg, mode)[:, None, None]
+    mn, mx = arr(kmin), arr(kmax)
 
-    def avg(X):
+    def avg(X, w):
+        w = w[:, None, None]
         ok = ~np.isnan(X)
         with np.errstate(invalid="ignore", divide="ignore"):
             return (np.where(ok, X, 0) * w).sum(0) / np.where(ok, w, 0).sum(0)
-    return list(d0["time"]), avg(arr(kmin)), avg(arr(kmax))
+    return list(d0["time"]), {m: (avg(mn, C.wvec(reg, m)), avg(mx, C.wvec(reg, m))) for m in C.MODES}
+
+
+def fetch_extremes(reg, mk, start, mode):
+    """Weighted daily min and max temperature per ensemble member: (times, mins[member, day], maxs[member, day])."""
+    t, m = fetch_extremes_modes(reg, mk, start)
+    return (t, *m[mode])
 
 
 def extremes_frame(parts, hot):
@@ -304,4 +311,3 @@ def desk(regs, store, mode, T, col, hours, norm_fn, thr=3.0):
         rows.append({"Region": r, "Next 14d": tot, "vs 30Y": None if nv is None else tot - nv, f"Δ vs {hours}h run": rev,
                      f"Models {up_word}": up, f"Models {dn_word}": dn, "Flat": flat, "Read": read})
     return pd.DataFrame(rows)
-
