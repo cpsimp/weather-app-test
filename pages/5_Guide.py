@@ -47,6 +47,14 @@ and which earlier run to compare with (6h, 12h, 24h or none). *Refresh all data*
   *Δ run Wk1-5* is each model's own change vs its earlier run.
 - **Load impact:** type in your own sensitivity (GW per degree-day) to translate the change vs the earlier run into an average load change.
 
+**Desk strip (top of the page):** one row per region from the saved runs: next-14-day degree-days, difference from the 30-year normal, the change vs the run 12 or 24 hours earlier (same dates), and how many models moved colder, milder or stayed flat (more than 3 degree-days counts as a move). The **Read** column puts it in words, and the line under the table names the biggest mover.
+
+**Trader tab**
+- **Storage weeks and months:** degree-days for each EIA storage week (Saturday to Friday, reported the following Thursday) and for this and next month. Past days are observed weather, future days are the blended forecast, and the normals are summed over the same covered days only.
+- **Odds of exceeding a number:** pick a period and a threshold; the page shows the share of ensemble members above it, P10 / median / P90, and a histogram with the normal marked. These are the models' own odds, not a calibrated probability.
+- **Peak-load temperatures:** daily lows (HDD view) or highs (CDD view) from the ensemble, with the P10-P90 band and the single most extreme member. Winter peak load follows the cold morning, not the daily average.
+- **Gas production freeze-off watch:** 16-day forecast lows for seven gas basins, compared with a per-basin **onset** temperature (where freeze-offs typically start) and **severe** temperature (where losses typically get large). It shows a heat map, how many Bcf/d of production sits at or below each threshold per day, and a table with the coldest low and the longest run of days at or below onset. The thresholds and Bcf/d figures are my estimates (only the Permian range is directly from published analysis), shown in an editable table. Duration, wind, ice and power outages matter as much as the temperature.
+
 **Events tab:** active **NWS alerts** for the region, a 16-day list of **risk days** (snow, hard cold, heat, wind, heavy rain) for the worst city in the region, and a table of all regions.
 
 **Indices tab:** large-scale patterns (PNA, NAO, AO, ENSO). See *Numbers & terms*.
@@ -64,6 +72,10 @@ and which earlier run to compare with (6h, 12h, 24h or none). *Refresh all data*
         st.markdown("""
 Everyday weather for a region and one of its cities: **current conditions**, the **next 48 hours**, a **16-day outlook** (amber outline = a risk day), a CSV download, and a **Windy map** you can scrub through time.
 Source is Open-Meteo's single deterministic forecast, which is different from the ensemble data used elsewhere.
+""")
+    with st.expander("Wind & Solar"):
+        st.markdown("""
+Ensemble forecasts of **wind and solar output as capacity factors** for PJM or ERCOT, at representative generation areas rather than cities. Wind uses 100 m wind speed through a generic turbine curve; solar uses surface radiation. Charts show the daily average with the P10-P90 band and the single calmest or dimmest member. The table pairs the next 10 days with blended HDD or CDD and flags **cold & calm** (HDD 35+ and mean wind CF under 20%) or **hot & calm** days. Capacity (GW) and site weights are approximate and editable. Treat it as a relative signal, not an absolute generation forecast.
 """)
     with st.expander("Run vs Run"):
         st.markdown("""
