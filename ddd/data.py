@@ -2,13 +2,57 @@
 import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, streamlit as st
-from . import core as C, runs as R, trader as TR
+import json
+from . import core as C, runs as R, trader as TR, pre as PRE, score as SC, analog as AN
 
 REGS = list(C.REG)
 
 
 def today():
     return C.today_est()
+
+
+# ---------------------------------------------------------------- precomputed files written by the snapshot job
+@st.cache_data(ttl=600, show_spinner=False)
+def _read_json(path, mtime):
+    return json.loads(open(path).read())
+
+
+def _pre(rel, fresh=True, max_h=14):
+    """Saved JSON from data/, or None if missing, or (when fresh) not from today's ET date / older than max_h hours."""
+    f = C.DATA / rel
+    if not f.exists():
+        return None
+    try:
+        d = _read_json(str(f), f.stat().st_mtime)
+    except Exception:
+        return None
+    if fresh:
+        try:
+            age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(d["run"])).total_seconds() / 3600
+        except Exception:
+            return None
+        if d.get("T") != today().isoformat() or age > max_h:
+            return None
+    return d
+
+
+def pre_status():
+    """(name, present, fresh, run-iso) for the Status page."""
+    out = []
+    for rel in ("pre/odds.json", "pre/extras.json", "obs.json", "score.json"):
+        raw, fr = _pre(rel, fresh=False), _pre(rel)
+        out.append((rel, raw is not None, fr is not None, (raw or {}).get("run") or (raw or {}).get("T")))
+    return out
+
+
+def snap_start(name):
+    return C.load_snap(name)["start"]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def score():
+    return _pre("score.json", fresh=False)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -43,12 +87,31 @@ def norm(reg, mode):
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def events(reg):
+def _events_live(reg):
     return C.fetch_events(reg)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+def events(reg):
+    p = _pre("pre/extras.json")
+    if p and reg in (p.get("events") or {}):
+        e = p["events"][reg]
+        fx = pd.DataFrame(e["fx"], columns=["date", "snow", "rain", "hi", "lo", "gust"])
+        for c in fx.columns[1:]:
+            fx[c] = pd.to_numeric(fx[c], errors="coerce")
+        return fx, e["al"]
+    return _events_live(reg)
+
+
 def indices():
+    p = _pre("pre/extras.json")
+    if p and p.get("idx"):
+        ser = {k: pd.Series(v).sort_index() for k, v in p["idx"]["series"].items()}
+        return ser, (tuple(p["idx"]["oni"]) if p["idx"].get("oni") else None), []
+    return _indices_live()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _indices_live():
     out, errs = {}, []
     for k in C.IDX:
         try:
@@ -77,8 +140,17 @@ def live_models(reg, start_iso):
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading observed weather…")
-def actual(reg, start_iso, mode):
+def _actual_live(reg, start_iso, mode):
     return C.actual_dd(reg, start_iso, mode, today())
+
+
+def actual(reg, start_iso, mode):
+    obs = _pre("obs.json", fresh=False)
+    if obs:
+        got = PRE.actual_from_obs(reg, start_iso, mode, today(), obs)
+        if got is not None:
+            return got
+    return _actual_live(reg, start_iso, mode)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -112,21 +184,98 @@ def extremes(reg, mode, start_iso):
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading basin forecasts…")
-def basins():
+def _basins_live():
     return TR.fetch_basins()
 
 
+def basins():
+    p = _pre("pre/extras.json")
+    if p and p.get("basins"):
+        b = p["basins"]
+        return b["t"], PRE.arr(b["lows"]), PRE.arr(b["snow"]), PRE.arr(b["gust"])
+    return _basins_live()
+
+
 @st.cache_data(ttl=3600, show_spinner="Loading ensemble wind and solar…")
+def _renew_live(zone, mk, start_iso):
+    return TR.fetch_renew(zone, mk, dt.date.fromisoformat(start_iso))
+
+
 def renew(zone, start_iso, mks=("ecens", "aifs", "gefs")):
     out, errs = {}, []
+    p = _pre("pre/extras.json")
+    saved = ((p or {}).get("renew") or {}).get(zone, {}) if start_iso == today().isoformat() else {}
     for mk in mks:
+        if mk in saved:
+            v = saved[mk]
+            out[mk] = (list(v["dates"]), PRE.arr(v["wind"]), PRE.arr(v["solar"]))
+            continue
         try:
-            out[mk] = TR.fetch_renew(zone, mk, dt.date.fromisoformat(start_iso))
+            out[mk] = _renew_live(zone, mk, start_iso)
         except Exception as e:
             errs.append(f"{C.MODELS[mk][0]}: {str(e)[:60]}")
     return out, errs
 
 
+def odds_models(reg, mode):
+    """Stored member totals {model: {period: {hdd, cdd}}} for the odds tables, or None."""
+    p = _pre("pre/odds.json")
+    try:
+        m = p["data"][mode][reg]
+        return m if m else None
+    except Exception:
+        return None
+
+
+def extreme_frames(reg, mode):
+    """{'low': DataFrame, 'high': DataFrame} of daily P10 / mean / P90 / extreme, or None."""
+    p = _pre("pre/extras.json")
+    try:
+        e = p["ext"][reg][mode]
+        if e["low"] and e["high"]:
+            return {"low": pd.DataFrame(e["low"]), "high": pd.DataFrame(e["high"])}
+    except Exception:
+        pass
+    ex = extremes(reg, mode, today().isoformat())
+    if not ex:
+        return None
+    return {"low": TR.extremes_frame(ex, False), "high": TR.extremes_frame(ex, True)}
+
+
+@st.cache_data(ttl=86400, show_spinner="Loading 35 years of history (first time takes a while)…")
+def hist_dd(reg, mode):
+    """Observed weighted daily HDD/CDD from 1991 to yesterday, for the analog finder."""
+    return C.actual_dd(reg, "1991-01-01", mode, today())
+
+
 def desk(mode, col, hours):
     T = today()
     return TR.desk(REGS, store_all(mode), mode, T, col, hours, lambda r: norm(r, mode))
+
+
+@st.cache_data(ttl=86400, show_spinner="Loading AO / NAO / PNA history…")
+def idx_hist():
+    """{name: daily Series since 1950} for the indices that could be downloaded, plus a list of problems."""
+    out, errs = {}, []
+    for k in AN.IDX_NAMES:
+        try:
+            out[k] = AN.fetch_index_history(k)
+        except Exception as e:
+            errs.append(str(e)[:80])
+    return out, errs
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def oni_table():
+    try:
+        return AN.fetch_oni_table()
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=86400, show_spinner="Loading 35 years of snowfall and precipitation…")
+def wx_hist(reg, mode):
+    try:
+        return AN.fetch_wx(reg, today(), mode)
+    except Exception:
+        return None
