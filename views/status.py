@@ -1,6 +1,6 @@
 import datetime as dt, json, time
 import numpy as np, pandas as pd, requests, streamlit as st
-from ddd import core as C, runs as R, ui
+from ddd import core as C, runs as R, ui, data as D
 
 st.title("🩺 Status")
 T = C.today_est()
@@ -59,6 +59,13 @@ try:
     st.caption(f"{al['run'][:16]}Z · " + (", ".join(f"{a['region']} {a['metric']} {a['rev']:+.0f}" for a in al["alerts"]) if al["alerts"] else "no shifts above the threshold"))
 except Exception:
     pass
+
+st.subheader("Precomputed data")
+rows = []
+for rel, present, fresh, run in D.pre_status():
+    rows.append({"File": rel, "Saved": "yes" if present else "no", "Used by pages": "yes (fresh)" if fresh else ("no (stale, using live data)" if present else "no (using live data)"), "Written": (run or "")[:16]})
+st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+st.caption("Written by the snapshot job. Pages fall back to live downloads when a file is missing or from an earlier day. score.json is never treated as stale because the scorecard only changes slowly.")
 
 st.subheader("Tools")
 c1, c2, c3 = st.columns(3)
