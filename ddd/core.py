@@ -104,6 +104,35 @@ def _loc(pts):
     return dict(latitude=",".join(str(p[0]) for p in pts), longitude=",".join(str(p[1]) for p in pts))
 
 
+def actual_dd(reg, start_iso, mode="load", T=None):
+    """Observed weighted HDD/CDD per day from start_iso up to yesterday (archive has ~5 day lag, so the last week comes from the forecast API's past days)."""
+    T = T or today_est()
+    P, w = pts(reg), wvec(reg, mode)
+    base = dict(daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=TZ)
+
+    def dser(arr):
+        X = np.array([[np.nan if v is None else v for v in it["daily"]["temperature_2m_mean"]] for it in arr], float)[:, None, :]
+        _, h, c = weigh(X, w)
+        return pd.DataFrame({"hdd": h[0], "cdd": c[0]}, index=arr[0]["daily"]["time"])
+    parts = []
+    arch_end = T - dt.timedelta(days=6)
+    if dt.date.fromisoformat(start_iso) <= arch_end:
+        parts.append(dser(get_multi(ARCH, dict(base, start_date=start_iso, end_date=arch_end.isoformat()), P)))
+    parts.append(dser(get_multi(FCST, dict(base, past_days=7, forecast_days=1), P)))
+    s = pd.concat(parts)
+    s = s[~s.index.duplicated(keep="last")].sort_index()
+    return s[(s.index < T.isoformat()) & (s.index >= start_iso)]
+
+
+def get_multi(url, params, plist, n=4):
+    """Same as get() but splits many locations into small requests (big multi-city calls time out). Returns one dict per location, in order."""
+    out = []
+    for i in range(0, len(plist), n):
+        raw = get(url, dict(params, **_loc(plist[i:i + n])))
+        out += raw if isinstance(raw, list) else [raw]
+    return out
+
+
 def members(raw):
     """Per-city member temperatures: (times, array[city, member, day]) in F. Seasonal data uses (tmax+tmin)/2."""
     arr = raw if isinstance(raw, list) else [raw]
@@ -153,16 +182,17 @@ def stats(times, Tw, H, Cd, maxd):
 
 def fetch_raw_members(reg, mk, start: dt.date):
     _, days, kind, mid = MODELS[mk]
-    base = dict(_loc(pts(reg)), temperature_unit="fahrenheit", timezone=TZ)
+    base = dict(temperature_unit="fahrenheit", timezone=TZ)
     end = (start + dt.timedelta(days=days - 1)).isoformat()
+    P = pts(reg)
     if kind == "seas":
         q = dict(base, daily="temperature_2m_max,temperature_2m_min")
         try:
-            raw = get(SEAS, dict(q, start_date=start.isoformat(), end_date=end))
+            raw = get_multi(SEAS, dict(q, start_date=start.isoformat(), end_date=end), P)
         except Exception:
-            raw = get(SEAS, dict(q, forecast_days=days))
+            raw = get_multi(SEAS, dict(q, forecast_days=days), P)
     else:
-        raw = get(ENS, dict(base, daily="temperature_2m_mean", start_date=start.isoformat(), end_date=end, models=mid))
+        raw = get_multi(ENS, dict(base, daily="temperature_2m_mean", start_date=start.isoformat(), end_date=end, models=mid), P)
     times, T = members(raw)
     if not len(times) or not T.size:
         raise RuntimeError("no data returned")
@@ -268,9 +298,9 @@ def fetch_norm(reg, fetch=False, mode="load"):
 
 
 def fetch_events(reg):
-    raw = get(FCST, dict(_loc(pts(reg)), daily="snowfall_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max", temperature_unit="fahrenheit",
-                         precipitation_unit="inch", wind_speed_unit="mph", timezone=TZ, forecast_days=16))
-    arr = raw if isinstance(raw, list) else [raw]
+    raw = get_multi(FCST, dict(daily="snowfall_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max", temperature_unit="fahrenheit",
+                         precipitation_unit="inch", wind_speed_unit="mph", timezone=TZ, forecast_days=16), pts(reg), n=5)
+    arr = raw
     col = lambda k: np.array([[np.nan if v is None else v for v in it["daily"][k]] for it in arr], float)
     fx = pd.DataFrame({"date": arr[0]["daily"]["time"], "snow": col("snowfall_sum").max(0), "rain": col("precipitation_sum").max(0),
                        "hi": col("temperature_2m_max").max(0), "lo": col("temperature_2m_min").min(0), "gust": col("wind_gusts_10m_max").max(0)})
