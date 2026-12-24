@@ -1,7 +1,7 @@
 import json, datetime as dt
 import numpy as np, pandas as pd, streamlit as st
 import plotly.graph_objects as go
-from ddd import core as C, trader as TR, ui, data as D
+from ddd import core as C, trader as TR, ui, data as D, pre as PRE, score as SC
 
 T = C.today_est()
 Ti = T.isoformat()
@@ -37,6 +37,12 @@ except Exception:
 
 # ---- selected-region snapshot data
 mm, bl = D.snap_models(snaps[-1], reg, mode)
+sc = D.score()
+skill = False
+if sc and sc.get("weights"):
+    skill = (st.segmented_control("Blend weights", ["Standard", "Skill-tuned"], default="Standard", key="td_bw", help="Skill-tuned shifts weight toward the models that have verified best recently (see the Scorecard page).") or "Standard") == "Skill-tuned"
+if skill:
+    bl = SC.blend_w(mm, D.snap_start(snaps[-1]), sc["weights"][mode][reg])
 bl = bl[bl.index >= Ti]
 nm = D.norm(reg, mode)
 hrs = st.segmented_control("Compare latest run with the run from", ["12h", "24h"], default="24h", key="td_h") or "24h"
@@ -175,10 +181,14 @@ sec = st.segmented_control("Panel", ["Odds", "Peak temps", "Events & alerts", "D
 
 if sec == "Odds":
     try:
-        E = D.ens_members(reg, ("ecens", "aifs", "gefs", "geps"), mode, Ti)
+        stored = D.odds_models(reg, mode)
+        E = None if stored else D.ens_members(reg, ("ecens", "aifs", "gefs", "geps"), mode, Ti)
         rows = []
         for lab, a, b in (("Days 1-7", 0, 7), ("Days 8-14", 7, 14), ("Days 1-14", 0, 14), ("Days 15-21", 14, 21), ("Days 22-28", 21, 28)):
-            vals, wts, used = TR.pooled(E, a, b, col) if E else (None, None, [])
+            if stored:
+                vals, wts, used = PRE.pooled_from(stored, lab, col)
+            else:
+                vals, wts, used = TR.pooled(E, a, b, col) if E else (None, None, [])
             if vals is None:
                 continue
             ds_ = [(T + dt.timedelta(k)).isoformat() for k in range(a, b)]
@@ -199,12 +209,12 @@ if sec == "Odds":
 
 elif sec == "Peak temps":
     try:
-        ex = D.extremes(reg, mode, Ti)
+        ex = D.extreme_frames(reg, mode)
         if not ex:
             st.info("Daily high/low members unavailable right now.")
         else:
             hot = col == "cdd"
-            ef = TR.extremes_frame(ex, hot).head(12)
+            ef = ex["high" if hot else "low"].head(12).reset_index(drop=True)
             i0 = ef["extreme"].idxmax() if hot else ef["extreme"].idxmin()
             k = st.columns(3)
             k[0].metric("Hottest day (mean high)" if hot else "Coldest morning (mean low)", f"{ef['mean'].max() if hot else ef['mean'].min():.0f}°F", ef.at[ef['mean'].idxmax() if hot else ef['mean'].idxmin(), "date"][5:], delta_color="off")
