@@ -82,11 +82,13 @@ else:
     fig = go.Figure()
     nv = [nm[d[5:]][0 if col == "hdd" else 1] if nm and d[5:] in nm else None for d in ds]
     cols_ = [UPC if (nv[i] is not None and bl.at[d, col] >= nv[i]) else DNC for i, d in enumerate(ds)]
-    fig.add_trace(go.Bar(x=[d[5:] for d in ds], y=[float(bl.at[d, col]) for d in ds], marker_color=cols_, name=f"Blend {M}"))
+    lbl = [f"{dt.date.fromisoformat(d):%a %m-%d}" for d in ds]
+    fig.add_trace(go.Bar(x=lbl, y=[float(bl.at[d, col]) for d in ds], marker_color=cols_, name=f"Blend {M}"))
     if nm:
-        fig.add_trace(go.Scatter(x=[d[5:] for d in ds], y=nv, mode="lines", name="30Y normal", line=dict(color="#cfd8dc", dash="dot")))
-    fig.update_layout(template="plotly_dark", height=300, margin=dict(l=10, r=10, t=30, b=10), title=f"Daily {M}, blended model forecast (colored by above/below 30Y normal)",
-                      legend=dict(orientation="h", y=-0.2), yaxis_title=f"{M}/day")
+        fig.add_trace(go.Scatter(x=lbl, y=nv, mode="lines", name="30Y normal", line=dict(color="#cfd8dc", dash="dot")))
+    fig.update_layout(template="plotly_dark", height=300, margin=dict(l=10, r=10, t=30, b=10), title=f"Daily {M}: blend vs 30Y normal",
+                      legend=dict(orientation="h", y=-0.35), yaxis_title=f"{M}/day")
+    fig.update_xaxes(type="category", tickangle=-60)
     st.plotly_chart(fig, use_container_width=True)
 
     # weekly table
@@ -144,11 +146,14 @@ else:
     if len(hist) >= 2:
         st.markdown("**How the forecast for the same days has moved**")
         hf = pd.DataFrame(hist)
-        f2 = go.Figure()
-        f2.add_trace(go.Scatter(x=hf["run"].str[5:], y=hf["d14"], mode="lines+markers", name=f"{d14[0][5:]} to {d14[-1][5:]}"))
-        f2.add_trace(go.Scatter(x=hf["run"].str[5:], y=hf["d7"], mode="lines+markers", name=f"{d14[0][5:]} to {d14[6][5:]}"))
-        f2.update_layout(template="plotly_dark", height=260, margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-0.25), yaxis_title=f"Total {M}")
-        st.plotly_chart(f2, use_container_width=True)
+        xl = [r[5:].replace("_", " ") for r in hf["run"]]
+        for ycol, ttl in (("d7", f"{d14[0][5:]} to {d14[6][5:]} (days 1-7)"), ("d14", f"{d14[0][5:]} to {d14[-1][5:]} (days 1-14)")):
+            f2 = go.Figure()
+            f2.add_trace(go.Scatter(x=xl, y=hf[ycol], mode="lines+markers", line=dict(color=UPC), name=ttl))
+            f2.update_layout(template="plotly_dark", height=230, margin=dict(l=10, r=10, t=35, b=10), title=f"Total {M}: {ttl}", yaxis_title=f"{M}", showlegend=False)
+            f2.update_xaxes(type="category", tickangle=-60, nticks=8)
+            f2.update_yaxes(range=[hf[ycol].min() - 3, hf[ycol].max() + 3])
+            st.plotly_chart(f2, use_container_width=True)
         st.caption(f"Each point is one saved run's total {M} for the SAME calendar days, so a rising line means forecasts keep trending {WORD[0]}.")
 
 # ================================================================ all regions
