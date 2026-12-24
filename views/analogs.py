@@ -31,13 +31,11 @@ if not snaps:
     st.stop()
 mm, bl = D.snap_models(snaps[-1], reg, mode)
 bl = bl[bl.index >= Ti]
-try:
-    hist = D.hist_dd(reg, mode)
-except Exception as e:
-    st.error(f"Couldn't load the 35-year history right now ({str(e)[:90]}). Try again in a minute.")
-    st.stop()
+hist = D.hist_dd(reg, mode)
 if hist is None or len(hist) < 3000:
-    st.warning("History is incomplete right now.")
+    have, total, _ = D.hist_status()
+    st.info(f"The 1991-to-date history is still being saved by the snapshot job ({have} of {total} cities so far; it adds several per run, so it completes within a day or so). "
+            "Come back after the next run." if have < total else "History looks incomplete for this region. Check the Status page.")
     st.stop()
 extra, notes = {}, []
 if W["tele"] > 0:
