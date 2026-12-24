@@ -408,3 +408,4 @@ def rev_alerts(cur, prev, thr=ALERT_THR, mode="load"):
             if v is not None and abs(v) >= thr:
                 out.append(dict(region=reg, metric=col.upper(), rev=round(v, 1)))
     return out
+
