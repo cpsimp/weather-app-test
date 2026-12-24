@@ -6,6 +6,9 @@ on:
 permissions:
   contents: write
   issues: write
+concurrency:
+  group: model-snapshot
+  cancel-in-progress: false
 jobs:
   snap:
     runs-on: ubuntu-latest
@@ -21,7 +24,14 @@ jobs:
         run: |
           git config user.name "ddd-bot"; git config user.email "bot@users.noreply.github.com"
           git add data
-          git diff --staged --quiet || (git commit -m "snapshot $(date -u +%F_%H%M)" && git push)
+          if git diff --staged --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "snapshot $(date -u +%F_%H%M)"
+          # the run takes ~15 min, so someone may have pushed meanwhile: rebase onto it and retry
+          for i in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push; then exit 0; fi
+            sleep 5
+          done
+          exit 1
       - name: Open alert issue (push notification via GitHub mobile)
         if: hashFiles('alert_body.md') != ''
         env: { GH_TOKEN: "${{ github.token }}" }
