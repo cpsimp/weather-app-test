@@ -140,20 +140,7 @@ with t4:
 
     @st.cache_data(ttl=10800, show_spinner="Loading season-to-date weather…")
     def actual(r, s_iso, md):
-        pts = C.pts(r)
-        w = C.wvec(r, md)
-
-        def dser(raw):
-            arr = raw if isinstance(raw, list) else [raw]
-            X = np.array([[np.nan if v is None else v for v in it["daily"]["temperature_2m_mean"]] for it in arr], float)[:, None, :]
-            _, h, c = C.weigh(X, w)
-            return pd.DataFrame({"hdd": h[0], "cdd": c[0]}, index=arr[0]["daily"]["time"])
-        base = dict(C._loc(pts), daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone=C.TZ)
-        a = dser(C.get(C.ARCH, dict(base, start_date=s_iso, end_date=(T - dt.timedelta(days=6)).isoformat())))
-        b = dser(C.get(C.FCST, dict(base, past_days=7, forecast_days=1)))
-        s = pd.concat([a, b])
-        s = s[~s.index.duplicated(keep="last")].sort_index()
-        return s[s.index < T.isoformat()]
+        return C.actual_dd(r, s_iso, md, T)
 
     try:
         dd = actual(reg, s0.isoformat(), mode)[col]
