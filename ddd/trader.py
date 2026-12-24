@@ -304,3 +304,4 @@ def desk(regs, store, mode, T, col, hours, norm_fn, thr=3.0):
         rows.append({"Region": r, "Next 14d": tot, "vs 30Y": None if nv is None else tot - nv, f"Δ vs {hours}h run": rev,
                      f"Models {up_word}": up, f"Models {dn_word}": dn, "Flat": flat, "Read": read})
     return pd.DataFrame(rows)
+
