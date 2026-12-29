@@ -55,14 +55,17 @@ with t_now:
         st.subheader("16-day outlook")
         cards = ""
         for i, ds in enumerate(d["time"]):
-            e, _ = wmo(d["weather_code"][i])
+            hi, lo = d["temperature_2m_max"][i], d["temperature_2m_min"][i]
+            if hi is None or lo is None:
+                continue  # the API sometimes leaves the last day or two empty
+            e, _ = wmo(d["weather_code"][i] if d["weather_code"][i] is not None else 3)
             day = dt.date.fromisoformat(ds)
             sn, pr, g = d["snowfall_sum"][i] or 0, d["precipitation_sum"][i] or 0, d["wind_gusts_10m_max"][i] or 0
             extra = f"❄️ {sn:.1f} in" if sn >= 0.1 else (f"💧 {pr:.2f} in" if pr >= 0.05 else "&nbsp;")
-            warn = " ddd-warn" if (sn >= 3 or d["temperature_2m_min"][i] <= 15 or d["temperature_2m_max"][i] >= 95 or g >= 45) else ""
+            warn = " ddd-warn" if (sn >= 3 or lo <= 15 or hi >= 95 or g >= 45) else ""
             name = "Today" if i == 0 else f"{day:%a}"
             cards += (f"<div class='ddd-day{warn}'><div class='dn'>{name}</div><div class='dd'>{day:%b %d}</div><div class='de'>{e}</div>"
-                      f"<div class='dh'>{d['temperature_2m_max'][i]:.0f}°</div><div class='dl'>{d['temperature_2m_min'][i]:.0f}°</div><div class='dx'>{extra}</div></div>")
+                      f"<div class='dh'>{hi:.0f}°</div><div class='dl'>{lo:.0f}°</div><div class='dx'>{extra}</div></div>")
         st.markdown(f"<div class='ddd-strip'>{cards}</div>", unsafe_allow_html=True)
         st.caption("Amber outline = snow ≥3 in, low ≤15°F, high ≥95°F or gusts ≥45 mph. Source: Open-Meteo.")
 
