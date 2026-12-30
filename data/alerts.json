@@ -1,1 +1,1 @@
-{"run": "2026-12-30T01:44:47.177177+00:00", "alerts": [{"region": "PJM West", "metric": "HDD", "rev": 10.3}]}
+{"run": "2026-12-30T02:32:04.574956+00:00", "alerts": [{"region": "PJM West", "metric": "HDD", "rev": -13.8}, {"region": "ConUS Gas", "metric": "HDD", "rev": -13.7}]}
