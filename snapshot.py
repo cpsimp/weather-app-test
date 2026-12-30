@@ -43,18 +43,14 @@ def main():
                     odds[md][reg][mk] = v
             else:
                 errs.append(err)
+    fetch_errs = len(errs)
+    heavy_ok = fetch_errs <= 2  # many model errors usually means Open-Meteo's quota is used up: skip the optional downloads below
     runs = {mk: dict(zip(("init", "src"), (i.isoformat(), src))) for mk in C.MODELS for i, src in [R.label_init(mk, now)]}
     snap = dict(ver=2, run=now.isoformat(), start=start.isoformat(), data=out, errors=errs, runs=runs)
     name = f"{now:%Y-%m-%d_%H%M}"
     (C.DATA / "snap2" / f"{name}.json").write_text(json.dumps(snap))
     for old in C.list_snaps()[:-KEEP]:
         (C.DATA / "snap2" / f"{old}.json").unlink()
-    for c in C.missing_city_norms()[:4]:  # a few cities per run keeps the heavy archive calls manageable (one city = 30 years of daily data)
-        try:
-            C.fetch_city_norm(c, fetch=True)
-            time.sleep(5)
-        except Exception as e:
-            errs.append(f"norm {c}: {e}")
     alerts = C.rev_alerts(snap, prev) if prev and prev.get("ver") == 2 else []
     (C.DATA / "alerts.json").write_text(json.dumps(dict(run=snap["run"], alerts=alerts)))
     body = Path("alert_body.md")
@@ -71,7 +67,11 @@ def main():
     except Exception:
         traceback.print_exc()
     obs = None
+    if not heavy_ok:
+        print("SKIPPING optional downloads: model fetch errors =", fetch_errs, flush=True)
     try:
+        if not heavy_ok:
+            raise RuntimeError("skipped")
         names = C.list_snaps()
         first = dt.date.fromisoformat(C.load_snap(names[0])["start"]) if names else start
         since = min(first, start - dt.timedelta(days=45))
@@ -81,6 +81,8 @@ def main():
     except Exception:
         traceback.print_exc()
     try:
+        if not heavy_ok:
+            raise RuntimeError("skipped")
         print("extras", PRE.build_extras(start, now), flush=True)
     except Exception:
         traceback.print_exc()
@@ -91,19 +93,9 @@ def main():
     except Exception:
         traceback.print_exc()
     try:
-        if MP.due(now):
+        if heavy_ok and MP.due(now):
             print("maps", MP.build(start, now), flush=True)
             print("maps extra", MP.build_extra(start), flush=True)
-    except Exception:
-        traceback.print_exc()
-    try:
-        print("maps normals", MP.norm_step(), flush=True)
-    except Exception:
-        traceback.print_exc()
-    try:
-        done, left = HI.build_step(start)
-        HI.indices_step(start)
-        print("history: built", done, "left", left, flush=True)
     except Exception:
         traceback.print_exc()
 
