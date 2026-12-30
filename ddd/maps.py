@@ -22,7 +22,7 @@ LON0, LON1, LAT0, LAT1 = -125.0, -66.0, 24.0, 50.0
 MODELS = {"ecmwf": "ecmwf_ifs025", "gfs": "gfs_seamless"}
 DAILY = {"tmean": "temperature_2m_mean", "tmin": "temperature_2m_min", "precip": "precipitation_sum", "snow": "snowfall_sum", "gust": "wind_gusts_10m_max"}
 ROUND = {"tmean": 1, "tmin": 1, "precip": 2, "snow": 2, "gust": 0}
-MAPS_RUN_HOURS = (8, 20)  # UTC hours of the snapshot runs that rebuild the maps (after the 00z / 12z model suites)
+MAPS_RUN_HOURS = (8,)  # UTC hours of the snapshot runs that rebuild the maps (after the 00z / 12z model suites)
 
 
 def _dir():
@@ -112,6 +112,8 @@ def _get(url, params, tries=3):
             return C.get(url, params, tries=1)
         except Exception as e:
             err = e
+            if "daily" in str(e).lower():
+                break
             time.sleep(65 if "limit" in str(e).lower() else 5)
     raise err
 
@@ -147,7 +149,7 @@ def fetch_weekly_seasonal(pts, T, log=print, pause=5):
     end = (T + dt.timedelta(days=45)).isoformat()
     base = dict(temperature_unit="fahrenheit", timezone=C.TZ, daily="temperature_2m_max,temperature_2m_min")
     got_pts, hdd, cdd = [], {w: [] for w in (3, 4, 5, 6)}, {w: [] for w in (3, 4, 5, 6)}
-    for ch in _chunks(pts, 6):
+    for ch in _chunks(pts, 4):
         try:
             try:
                 raw = _get(C.SEAS, dict(base, start_date=start.isoformat(), end_date=end, **C._loc(ch)))
@@ -174,7 +176,7 @@ def fetch_weekly_seasonal(pts, T, log=print, pause=5):
         except Exception as e:
             log("maps seasonal chunk failed", str(e)[:70], flush=True)
         time.sleep(pause)
-    if len(got_pts) < max(10, len(pts) // 2):
+    if len(got_pts) < max(8, len(pts) // 2):
         return None
     return dict(pts=got_pts, hdd=hdd, cdd=cdd)
 
@@ -222,7 +224,7 @@ def build(T, now, log=print):
         log("maps", key, out["status"][key], flush=True)
     if not out["models"]:
         raise RuntimeError("no model data for the maps")
-    coarse = [p for p in pts if round((p[0] - 24.5) / STEP) % 2 == 0 and round((p[1] + 124.5) / STEP) % 2 == 0]
+    coarse = [p for p in pts if round((p[0] - 24.5) / STEP) % 4 == 0 and round((p[1] + 124.5) / STEP) % 4 == 0]
     try:
         out["seasonal"] = fetch_weekly_seasonal(coarse, T, log)
         out["status"]["seasonal"] = "ok" if out["seasonal"] else "too few points"
@@ -282,8 +284,8 @@ def reduce(A, a, b, how):
 
 
 # ================================================================ phase 2: normals, ensemble probabilities, 500 mb
-NORM_YEARS = (2011, 2025)   # recent 15-year daily normal (30 years of archive calls would take ~9 days of API quota)
-NORM_PER_RUN = 12
+NORM_YEARS = (2016, 2025)   # recent 10-year daily normal (long archive pulls are expensive against the daily API quota)
+NORM_PER_RUN = 4
 ENS_MODEL = "ecmwf_ifs025"
 Z_LATS = np.arange(20, 70.1, 5.0)
 Z_LONS = np.arange(-170, -49.9, 5.0)
@@ -310,8 +312,8 @@ def idw_pts(plat, plon, vals, qlat, qlon, k=8, power=2.0):
 
 
 def norm_points():
-    """Every third lattice point (4.5 degree spacing), where daily normals are stored."""
-    return [p for p in grid_points() if round((p[0] - 24.5) / STEP) % 3 == 0 and round((p[1] + 124.5) / STEP) % 3 == 0]
+    """Every fourth lattice point (6 degree spacing), where daily normals are stored."""
+    return [p for p in grid_points() if round((p[0] - 24.5) / STEP) % 4 == 0 and round((p[1] + 124.5) / STEP) % 4 == 0]
 
 
 def _smooth_circ(a, n=11):
@@ -393,7 +395,7 @@ def _members(d, var):
 
 def fetch_ens(T, log=print, pause=10):
     """ECMWF ENS at ~3 degree points: per point and week, the member values of HDD, CDD, coldest low and snowfall."""
-    pts = [p for p in grid_points() if round((p[0] - 24.5) / STEP) % 2 == 0 and round((p[1] + 124.5) / STEP) % 2 == 0]
+    pts = norm_points()
     base = dict(daily="temperature_2m_mean,temperature_2m_min,snowfall_sum", temperature_unit="fahrenheit", precipitation_unit="inch", timezone=C.TZ, forecast_days=15, models=ENS_MODEL)
     out = {"pts": [], "wk": {"1": {"hdd": [], "cdd": [], "tmin": [], "snow": []}, "2": {"hdd": [], "cdd": [], "tmin": [], "snow": []}}}
     for ch in _chunks(pts, 8):
@@ -419,7 +421,7 @@ def fetch_ens(T, log=print, pause=10):
                 out["wk"][w]["tmin"].append(fix(tn[:, a:b].min(1), 0) if tn is not None and ok else [])
                 out["wk"][w]["snow"].append(fix(np.nansum(sn[:, a:b], 1), 1) if sn is not None and ok else [])
         time.sleep(pause)
-    if len(out["pts"]) < 20:
+    if len(out["pts"]) < 10:
         raise RuntimeError("too few ensemble points")
     out["T"] = T.isoformat()
     out["run"] = dt.datetime.now(dt.timezone.utc).isoformat()
