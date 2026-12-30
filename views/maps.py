@@ -32,6 +32,9 @@ def wk_label(w):
     return f"{a:%b %d} to {a + dt.timedelta(days=6):%b %d}"
 
 
+# explicit scales (Plotly's named "RdBu" runs blue to red, the opposite of other libraries, so names are avoided for diverging maps)
+BLUE_RED = [[0, "#2166ac"], [0.25, "#92c5de"], [0.5, "#f2f2f2"], [0.75, "#f4a582"], [1, "#b2182b"]]
+RED_BLUE = [[1 - a, c] for a, c in reversed(BLUE_RED)]
 N = D.map_extra("norm")
 n_have = len(N["rows"]) if N else 0
 norm_ready = n_have >= 8
@@ -92,13 +95,13 @@ if kind == "Probability":
     prob = np.array(prob)
     z = np.where(land, MP.blur(MP.idw(ep[:, 0], ep[:, 1], prob, lons, lats), 2), np.nan)
     fig = go.Figure()
-    fig.add_trace(go.Contour(x=lons, y=lats, z=np.clip(z, 0, 100), colorscale="RdBu_r" if "HDD" in ptype else ("YlOrRd" if "CDD" in ptype else "YlGnBu"), zmin=0, zmax=100, ncontours=20,
+    fig.add_trace(go.Contour(x=lons, y=lats, z=np.clip(z, 0, 100), colorscale=RED_BLUE if "HDD" in ptype else ("YlOrRd" if "CDD" in ptype else "YlGnBu"), zmin=0, zmax=100, ncontours=20,
                              contours=dict(coloring="fill", showlines=False), line=dict(width=0), connectgaps=False,
                              colorbar=dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text="% of ensemble members", side="top")), hovertemplate="%{z:.0f}%<extra></extra>"))
     basemap(fig, [-125.5, -66.0], [24.0, 49.8], 1.28)
     fig.update_layout(title=dict(text=f"Chance that {ptype.lower()}" + (f" {thr}{'°F' if key == 'tmin' else ' in'}" if thr is not None else "") + f", {wk_label(w)}<br><sup>EC ENS members, {MP.ENS_MODEL}, 3° grid</sup>", x=0.01, font=dict(size=15)))
     st.plotly_chart(fig, use_container_width=True)
-    st.caption("Share of the 51 ECMWF ensemble members that meet the condition. 50% means a coin flip; the HDD map uses a red-for-cold scale. Snowfall and low-temperature thresholds apply to the whole week (sum of snowfall, coldest daily low).")
+    st.caption("Share of the 51 ECMWF ensemble members that meet the condition. 50% means a coin flip; on the HDD map blue means likely colder than normal. Snowfall and low-temperature thresholds apply to the whole week (sum of snowfall, coldest daily low).")
     st.stop()
 
 if kind == "500 mb":
@@ -126,7 +129,7 @@ if kind == "500 mb":
     fig = go.Figure()
     if diff:
         m = max(2.0, float(np.nanpercentile(np.abs(f), 98)))
-        fig.add_trace(go.Contour(x=zl, y=zt, z=f, colorscale="RdBu_r", zmin=-m, zmax=m, contours=dict(coloring="fill", showlines=False), line=dict(width=0),
+        fig.add_trace(go.Contour(x=zl, y=zt, z=f, colorscale=BLUE_RED, zmin=-m, zmax=m, contours=dict(coloring="fill", showlines=False), line=dict(width=0),
                                  colorbar=dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text="dam", side="top")), hovertemplate="%{z:.1f} dam<extra></extra>"))
     else:
         fig.add_trace(go.Contour(x=zl, y=zt, z=f, colorscale="RdYlBu_r", zmin=486, zmax=594, contours=dict(coloring="fill", showlines=False, start=486, end=594, size=6), line=dict(width=0),
@@ -164,14 +167,14 @@ if kind in ("HDD", "CDD", "Temperature"):
     if norm_ready:
         vs_norm = st.toggle(f"Vs normal ({MP.NORM_YEARS[0]}-{MP.NORM_YEARS[1]} average)", value=False, key="mp_vs")
         if vs_norm:
-            ANOM_CS = "RdBu" if kind == "HDD" else "RdBu_r"
+            ANOM_CS = RED_BLUE if kind == "HDD" else BLUE_RED
     else:
         st.caption(f"Anomaly view unlocks once the normals are built ({n_have} of about 50 points so far; the snapshot job adds a few each run).")
 show_cities = o1.toggle("Cities", value=True, key="mp_cities")
 show_labels = o2.toggle("City names", value=False, key="mp_labels")
 show_basins = o3.toggle("Gas basins", value=kind in ("HDD", "Min temp", "Gusts"), key="mp_basins")
 
-CS = {"HDD": "YlGnBu", "CDD": "YlOrRd", "Temperature": "RdYlBu_r", "Min temp": "RdYlBu_r", "Snowfall": "Blues", "Precip": "Greens", "Gusts": "Purples", "Model diff": "RdBu_r", "Probability": "YlGnBu"}
+CS = {"HDD": "YlGnBu", "CDD": "YlOrRd", "Temperature": "RdYlBu_r", "Min temp": "RdYlBu_r", "Snowfall": "Blues", "Precip": "Greens", "Gusts": "Purples", "Model diff": BLUE_RED, "Probability": "YlGnBu"}
 mk = lambda m: m.lower() if m != "Blend" else "Blend"
 
 
@@ -205,7 +208,8 @@ def _build(kind, period, model, day=1, dvar="HDD"):
             return None
         w = int(period[2])
         how = "mean" if dvar == "Temperature" else "sum"
-        return la, lo, MP.reduce(a, 7 * (w - 1), 7 * w, how) - MP.reduce(b, 7 * (w - 1), 7 * w, how), ("°F" if dvar == "Temperature" else "degree-days"), 1, f"GFS minus ECMWF, {dvar}, {period}", wk_label(w)
+        sign = -1.0 if dvar == "HDD" else 1.0  # so red always means GFS warmer
+        return la, lo, sign * (MP.reduce(a, 7 * (w - 1), 7 * w, how) - MP.reduce(b, 7 * (w - 1), 7 * w, how)), ("°F" if dvar == "Temperature" else "degree-days"), 1, f"GFS minus ECMWF, {dvar}, {period}" + (" (red = GFS warmer)" if dvar == "HDD" else ""), wk_label(w)
     var, how, unit, dec = {"Min temp": ("tmin", "min", "°F", 0), "Snowfall": ("snow", "sum", "inches", 1), "Precip": ("precip", "sum", "inches", 2), "Gusts": ("gust", "max", "mph", 0)}[kind]
     A = MP.daily_field(M, var, mk(model))
     if A is None:
