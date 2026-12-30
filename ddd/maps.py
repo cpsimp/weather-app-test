@@ -283,7 +283,7 @@ def reduce(A, a, b, how):
 
 # ================================================================ phase 2: normals, ensemble probabilities, 500 mb
 NORM_YEARS = (2011, 2025)   # recent 15-year daily normal (30 years of archive calls would take ~9 days of API quota)
-NORM_PER_RUN = 6
+NORM_PER_RUN = 12
 ENS_MODEL = "ecmwf_ifs025"
 Z_LATS = np.arange(20, 70.1, 5.0)
 Z_LONS = np.arange(-170, -49.9, 5.0)
@@ -338,7 +338,7 @@ def _norm_from_series(times, temps):
     return out
 
 
-def norm_step(log=print, max_pts=NORM_PER_RUN, pause=20):
+def norm_step(log=print, max_pts=NORM_PER_RUN, pause=15):
     """Add up to max_pts missing points to data/maps/norm.json. Returns (done, total)."""
     f = _dir() / "norm.json"
     pts = norm_points()
@@ -346,7 +346,10 @@ def norm_step(log=print, max_pts=NORM_PER_RUN, pause=20):
     if N.get("years") != list(NORM_YEARS):
         N = dict(years=list(NORM_YEARS), rows={})
     rows = N["rows"]
-    todo = [p for p in pts if f"{p[0]},{p[1]}" not in rows][:max_pts]
+    # spread-out order (stride 7 is coprime with the point count) so a handful of points already cover the whole country
+    n = len(pts)
+    order = [pts[(i * 7) % n] for i in range(n)] if n % 7 else pts
+    todo = [p for p in order if f"{p[0]},{p[1]}" not in rows][:max_pts]
     for p in todo:
         try:
             raw = _get(C.ARCH, dict(latitude=p[0], longitude=p[1], start_date=f"{NORM_YEARS[0]}-01-01", end_date=f"{NORM_YEARS[1]}-12-31",
