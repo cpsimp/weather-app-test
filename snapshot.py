@@ -2,7 +2,7 @@
 import datetime as dt, json, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from ddd import core as C, runs as R, pre as PRE, score as SC, hist as HI
+from ddd import core as C, runs as R, pre as PRE, score as SC, hist as HI, maps as MP
 
 KEEP = 150
 
@@ -88,6 +88,11 @@ def main():
         if obs:
             sc = SC.build(start, obs)
             print("score ok", sc["n_snaps"], "snapshots", flush=True)
+    except Exception:
+        traceback.print_exc()
+    try:
+        if MP.due(now):
+            print("maps", MP.build(start, now), flush=True)
     except Exception:
         traceback.print_exc()
     try:
