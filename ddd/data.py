@@ -40,7 +40,7 @@ def _pre(rel, fresh=True, max_h=14):
 def pre_status():
     """(name, present, fresh, run-iso) for the Status page."""
     out = []
-    for rel in ("pre/odds.json", "pre/extras.json", "obs.json", "score.json", "maps/grid.json"):
+    for rel in ("pre/odds.json", "pre/extras.json", "obs.json", "score.json", "maps/grid.json", "maps/ens.json", "maps/z500.json", "maps/norm.json"):
         raw, fr = _pre(rel, fresh=False), _pre(rel)
         out.append((rel, raw is not None, fr is not None, (raw or {}).get("run") or (raw or {}).get("T")))
     return out
@@ -290,3 +290,8 @@ def map_lattice():
     lons, lats = MP.fine_lattice()
     LO, LA = np.meshgrid(lons, lats)
     return lons, lats, MP.land_mask(LO, LA)
+
+
+def map_extra(name):
+    """name: ens, z500 or norm (files written by the snapshot job)."""
+    return _pre(f"maps/{name}.json", fresh=False)
