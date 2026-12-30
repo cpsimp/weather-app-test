@@ -56,9 +56,9 @@ Every saved forecast day is later compared with what was observed. Pick a region
         st.markdown("""Forecast maps of the lower 48, rebuilt twice a day by the snapshot job.
 - **Weeks 1-2** come from two deterministic models (ECMWF IFS and GFS) on a 1.5° grid; *Blend* is their simple average. Degree-days are base 65°F, summed over the week.
 - **Weeks 3-6** are the EC 46-day ensemble mean on a coarser 3° grid, so they are smoother and much less certain.
-- **Model diff** shows GFS minus ECMWF: red means GFS is higher than ECMWF (warmer for temperature, more demand for HDD/CDD, so colder for HDD).
+- **Model diff** shows GFS minus ECMWF: red means GFS is warmer than ECMWF and blue means colder, for every variable (the HDD map is sign-flipped so this holds).
 - *All weeks* stacks the weekly maps on one shared color scale so you can see the pattern evolve.
-- **Vs normal** (HDD, CDD, temperature) shows the forecast minus the 2011-2025 daily average. It unlocks once the snapshot job has built enough normals (a few points per run). For HDD the scale is flipped so blue still means colder.
+- **Vs normal** (HDD, CDD, temperature) shows the forecast minus the 2011-2025 daily average. It unlocks once the snapshot job has built enough normals (a few points per run). On both HDD and CDD, red is warmer than normal and blue is colder.
 - **Probability** shows the share of the 51 ECMWF ensemble members that meet a condition: week HDD or CDD above normal, coldest low at or below a temperature, or snowfall at or above an amount.
 - **500 mb** shows the upper-air height pattern (ridges and troughs) from ECMWF or GFS, for a week or a single day.
 - Maps are interpolated between grid points, so they show the pattern, not exact city values.""")
