@@ -20,7 +20,7 @@ try:
 except Exception:
     pass
 
-KINDS = ["HDD", "CDD", "Temperature", "Min temp", "Snowfall", "Precip", "Gusts", "Model diff"]
+KINDS = ["HDD", "CDD", "Temperature", "Min temp", "Snowfall", "Precip", "Gusts", "Model diff", "Probability", "500 mb"]
 kind = st.segmented_control("Map", KINDS, default="HDD" if st.session_state.get("_met", "hdd") == "hdd" else "CDD", key="mp_kind", label_visibility="collapsed") or "HDD"
 
 WEEKS = ["Wk1", "Wk2", "Wk3", "Wk4", "Wk5", "Wk6"]
@@ -31,6 +31,114 @@ def wk_label(w):
     a = T + dt.timedelta(days=7 * (w - 1))
     return f"{a:%b %d} to {a + dt.timedelta(days=6):%b %d}"
 
+
+N = D.map_extra("norm")
+n_have = len(N["rows"]) if N else 0
+norm_ready = n_have >= 8
+vs_norm = False
+ANOM_CS = None
+lons, lats, land = D.map_lattice()
+states = D.map_states()
+
+
+def basemap(fig, xr, yr, ratio):
+    ox, oy = [p[0] for p in MP.US], [p[1] for p in MP.US]
+    fig.add_trace(go.Scatter(x=ox, y=oy, mode="lines", line=dict(color="rgba(255,255,255,.7)", width=1), hoverinfo="skip", showlegend=False))
+    if states:
+        xs_, ys_ = [], []
+        for ln in states:
+            xs_ += [p[0] for p in ln] + [None]
+            ys_ += [p[1] for p in ln] + [None]
+        fig.add_trace(go.Scatter(x=xs_, y=ys_, mode="lines", line=dict(color="rgba(255,255,255,.3)", width=0.6), hoverinfo="skip", showlegend=False))
+    fig.update_layout(template="plotly_dark", height=450, margin=dict(l=0, r=0, t=40, b=40), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    fig.update_xaxes(visible=False, range=xr)
+    fig.update_yaxes(visible=False, range=yr, scaleanchor="x", scaleratio=ratio)
+
+
+if kind == "Probability":
+    E = D.map_extra("ens")
+    if not E:
+        st.info("The ensemble grid is built by the 08Z / 20Z snapshot runs. Run the workflow once and it will appear.")
+        st.stop()
+    c1, c2, c3 = st.columns(3)
+    ptype = c1.selectbox("Chance that", ["Week HDD is above normal", "Week CDD is above normal", "Coldest low is at or below", "Snowfall is at or above"], key="mp_pt")
+    w = int(c2.selectbox("Week", ["Wk1", "Wk2"], key="mp_pw")[2])
+    ep = np.array(E["pts"], float)
+    rows = E["wk"][str(w)]
+    thr = None
+    if ptype.startswith("Coldest"):
+        thr = c3.slider("Temperature (°F)", -20, 40, 20, key="mp_pthr")
+    elif ptype.startswith("Snow"):
+        thr = c3.selectbox("Inches", [0.1, 0.5, 1.0, 2.0, 4.0, 6.0], index=2, key="mp_psn")
+    nv = None
+    if "above normal" in ptype:
+        v = "h" if "HDD" in ptype else "c"
+        nv = MP.norm_at(N, v, T + dt.timedelta(days=7 * (w - 1)), 7, "sum", ep[:, 0], ep[:, 1]) if norm_ready else None
+        if nv is None:
+            st.info(f"Needs the daily normals, which are still being built ({n_have} of about 50 points). Each snapshot run adds a few.")
+            st.stop()
+    key = {"HDD": "hdd", "CDD": "cdd"}.get(ptype.split()[1], None) if "above normal" in ptype else ("tmin" if ptype.startswith("Coldest") else "snow")
+    prob = []
+    for i, row in enumerate(rows[key]):
+        a = np.array([x for x in row if x is not None], float)
+        if len(a) < 10:
+            prob.append(np.nan)
+        elif nv is not None:
+            prob.append(float((a > nv[i]).mean() * 100))
+        elif key == "tmin":
+            prob.append(float((a <= thr).mean() * 100))
+        else:
+            prob.append(float((a >= thr).mean() * 100))
+    prob = np.array(prob)
+    z = np.where(land, MP.blur(MP.idw(ep[:, 0], ep[:, 1], prob, lons, lats), 2), np.nan)
+    fig = go.Figure()
+    fig.add_trace(go.Contour(x=lons, y=lats, z=np.clip(z, 0, 100), colorscale="RdBu_r" if "HDD" in ptype else ("YlOrRd" if "CDD" in ptype else "YlGnBu"), zmin=0, zmax=100, ncontours=20,
+                             contours=dict(coloring="fill", showlines=False), line=dict(width=0), connectgaps=False,
+                             colorbar=dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text="% of ensemble members", side="top")), hovertemplate="%{z:.0f}%<extra></extra>"))
+    basemap(fig, [-125.5, -66.0], [24.0, 49.8], 1.28)
+    fig.update_layout(title=dict(text=f"Chance that {ptype.lower()}" + (f" {thr}{'°F' if key == 'tmin' else ' in'}" if thr is not None else "") + f", {wk_label(w)}<br><sup>EC ENS members, {MP.ENS_MODEL}, 3° grid</sup>", x=0.01, font=dict(size=15)))
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption("Share of the 51 ECMWF ensemble members that meet the condition. 50% means a coin flip; the HDD map uses a red-for-cold scale. Snowfall and low-temperature thresholds apply to the whole week (sum of snowfall, coldest daily low).")
+    st.stop()
+
+if kind == "500 mb":
+    Z = D.map_extra("z500")
+    if not Z:
+        st.info("The 500 mb grid is built by the 08Z / 20Z snapshot runs. Run the workflow once and it will appear.")
+        st.stop()
+    zp, zd = np.array(Z["pts"], float), Z["dates"]
+    c1, c2 = st.columns(2)
+    zper = c1.selectbox("Period", ["Wk1 mean", "Wk2 mean", "Day"], key="mp_zper")
+    zmod = c2.selectbox("Model", ["ECMWF", "GFS", "GFS minus ECMWF"], key="mp_zmod")
+    zday = st.slider("Forecast day", 1, len(zd), 1, key="mp_zday") if zper == "Day" else None
+
+    def zfield(m):
+        A = np.array([[np.nan if x is None else x for x in r] for r in Z["models"][m]], float)
+        if zper == "Day":
+            return A[:, zday - 1]
+        w = int(zper[2])
+        return np.nanmean(A[:, 7 * (w - 1):7 * w], axis=1)
+
+    diff = zmod.startswith("GFS minus")
+    v = zfield("gfs") - zfield("ecmwf") if diff else zfield(zmod.lower())
+    zl, zt = MP.z_lattice()
+    f = MP.blur(MP.idw(zp[:, 0], zp[:, 1], v, zl, zt, k=6), 1)
+    fig = go.Figure()
+    if diff:
+        m = max(2.0, float(np.nanpercentile(np.abs(f), 98)))
+        fig.add_trace(go.Contour(x=zl, y=zt, z=f, colorscale="RdBu_r", zmin=-m, zmax=m, contours=dict(coloring="fill", showlines=False), line=dict(width=0),
+                                 colorbar=dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text="dam", side="top")), hovertemplate="%{z:.1f} dam<extra></extra>"))
+    else:
+        fig.add_trace(go.Contour(x=zl, y=zt, z=f, colorscale="RdYlBu_r", zmin=486, zmax=594, contours=dict(coloring="fill", showlines=False, start=486, end=594, size=6), line=dict(width=0),
+                                 colorbar=dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text="500 mb height (dam)", side="top")), hovertemplate="%{z:.0f} dam<extra></extra>"))
+        fig.add_trace(go.Contour(x=zl, y=zt, z=f, showscale=False, contours=dict(coloring="lines", showlabels=True, start=486, end=594, size=6, labelfont=dict(size=10, color="white")),
+                                 line=dict(color="rgba(0,0,0,.65)", width=0.8), hoverinfo="skip"))
+    basemap(fig, [-170, -50], [20, 70], 1.45)
+    when = f"day {zday} ({zd[zday - 1]})" if zday else f"{zper.split()[0]}, {wk_label(int(zper[2]))}"
+    fig.update_layout(title=dict(text=f"500 mb height{' difference' if diff else ''}, {when}<br><sup>{zmod}, 12Z values, 5° grid</sup>", x=0.01, font=dict(size=15)))
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption("Ridges (warm colors, high heights) usually bring warmth downstream; troughs (blue, low heights) bring cold. Weekly maps average the 12Z heights. No anomaly shading yet, so compare the pattern with what you know of the season.")
+    st.stop()
 
 # ---- controls
 c1, c2 = st.columns(2)
@@ -52,17 +160,22 @@ else:
     model = c2.selectbox("Model", ["Blend"] + [k.upper() if k == "gfs" else "ECMWF" for k in have], key="mp_model")
 style = st.segmented_control("Style", ["Smooth", "Grid cells"], default="Smooth", key="mp_style", label_visibility="collapsed") or "Smooth"
 o1, o2, o3 = st.columns(3)
+if kind in ("HDD", "CDD", "Temperature"):
+    if norm_ready:
+        vs_norm = st.toggle(f"Vs normal ({MP.NORM_YEARS[0]}-{MP.NORM_YEARS[1]} average)", value=False, key="mp_vs")
+        if vs_norm:
+            ANOM_CS = "RdBu" if kind == "HDD" else "RdBu_r"
+    else:
+        st.caption(f"Anomaly view unlocks once the normals are built ({n_have} of about 50 points so far; the snapshot job adds a few each run).")
 show_cities = o1.toggle("Cities", value=True, key="mp_cities")
 show_labels = o2.toggle("City names", value=False, key="mp_labels")
 show_basins = o3.toggle("Gas basins", value=kind in ("HDD", "Min temp", "Gusts"), key="mp_basins")
 
-lons, lats, land = D.map_lattice()
-states = D.map_states()
-CS = {"HDD": "YlGnBu", "CDD": "YlOrRd", "Temperature": "RdYlBu_r", "Min temp": "RdYlBu_r", "Snowfall": "Blues", "Precip": "Greens", "Gusts": "Purples", "Model diff": "RdBu_r"}
+CS = {"HDD": "YlGnBu", "CDD": "YlOrRd", "Temperature": "RdYlBu_r", "Min temp": "RdYlBu_r", "Snowfall": "Blues", "Precip": "Greens", "Gusts": "Purples", "Model diff": "RdBu_r", "Probability": "YlGnBu"}
 mk = lambda m: m.lower() if m != "Blend" else "Blend"
 
 
-def build(kind, period, model, day=1, dvar="HDD"):
+def _build(kind, period, model, day=1, dvar="HDD"):
     """-> (lat[], lon[], vals[], unit, decimals, title, subtitle) or None if the data for this choice isn't available."""
     la, lo = pts[:, 0], pts[:, 1]
     if kind in ("HDD", "CDD"):
@@ -102,6 +215,21 @@ def build(kind, period, model, day=1, dvar="HDD"):
     return la, lo, MP.reduce(A, a, b, how), unit, dec, f"{lab}, {period.lower()}", (f"{dates[a]} to {dates[min(b, len(dates)) - 1]}" if dates else "")
 
 
+def build(kind, period, model, day=1, dvar="HDD", vs=False):
+    r = _build(kind, period, model, day, dvar)
+    if r is None or not vs or kind not in ("HDD", "CDD", "Temperature"):
+        return r
+    la, lo, v, unit, dec, title, sub = r
+    if kind == "Temperature":
+        nv = MP.norm_at(N, "t", T + dt.timedelta(days=day - 1), 1, "mean", la, lo)
+    else:
+        w = int(period[2])
+        nv = MP.norm_at(N, kind[0].lower(), T + dt.timedelta(days=7 * (w - 1)), 7, "sum", la, lo)
+    if nv is None:
+        return None
+    return la, lo, v - nv, unit, 1, title + " vs normal", sub + f"  (normal = {MP.NORM_YEARS[0]}-{MP.NORM_YEARS[1]} average)"
+
+
 def zrange(vals_list, kind):
     allv = np.concatenate([v[~np.isnan(v)] for v in vals_list if len(v)])
     if not len(allv):
@@ -128,7 +256,7 @@ def cell_grid(la, lo, v):
     return xs, ys, Z
 
 
-def draw(r, zmin, zmax, height=430, bar=True):
+def draw(r, zmin, zmax, height=430, bar=True, cs=None):
     la, lo, v, unit, dec, title, sub = r
     fig = go.Figure()
     cb = dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text=unit, side="top")) if bar else None
@@ -136,11 +264,11 @@ def draw(r, zmin, zmax, height=430, bar=True):
     if style == "Smooth":
         z = MP.blur(MP.idw(la, lo, v, lons, lats), 2)
         z = np.where(land, z, np.nan)
-        fig.add_trace(go.Contour(x=lons, y=lats, z=z, colorscale=CS[kind], zmin=zmin, zmax=zmax, ncontours=18, contours=dict(coloring="fill", showlines=False),
+        fig.add_trace(go.Contour(x=lons, y=lats, z=z, colorscale=cs or CS[kind], zmin=zmin, zmax=zmax, ncontours=18, contours=dict(coloring="fill", showlines=False),
                                  line=dict(width=0), connectgaps=False, showscale=bar, colorbar=cb, hovertemplate=hov))
     else:
         xs, ys, Z = cell_grid(la, lo, v)
-        fig.add_trace(go.Heatmap(x=xs, y=ys, z=Z, colorscale=CS[kind], zmin=zmin, zmax=zmax, zsmooth=False, showscale=bar, colorbar=cb, hovertemplate=hov))
+        fig.add_trace(go.Heatmap(x=xs, y=ys, z=Z, colorscale=cs or CS[kind], zmin=zmin, zmax=zmax, zsmooth=False, showscale=bar, colorbar=cb, hovertemplate=hov))
     if states:
         xs_, ys_ = [], []
         for ln in states:
@@ -168,22 +296,22 @@ def draw(r, zmin, zmax, height=430, bar=True):
 
 kw = dict(day=locals().get("day", 1), dvar=locals().get("dvar", "HDD"))
 if kind in ("HDD", "CDD") and period == "All weeks":
-    rs = [(w, build(kind, w, "Blend", **kw)) for w in (WEEKS if S else WEEKS[:2])]
+    rs = [(w, build(kind, w, "Blend", vs=vs_norm, **kw)) for w in (WEEKS if S else WEEKS[:2])]
     rs = [(w, r) for w, r in rs if r is not None]
     if not rs:
         st.info("No data for this map.")
         st.stop()
-    zmin, zmax = zrange([r[2] for _, r in rs], kind)
+    zmin, zmax = zrange([r[2] for _, r in rs], "Model diff" if vs_norm else kind)
     for i, (w, r) in enumerate(rs):
-        st.plotly_chart(draw(r, zmin, zmax, height=330, bar=(i == len(rs) - 1)), use_container_width=True)
+        st.plotly_chart(draw(r, zmin, zmax, height=330, bar=(i == len(rs) - 1), cs=ANOM_CS), use_container_width=True)
     st.caption("All weeks share one color scale. Weeks 1-2 are blended deterministic forecasts; weeks 3-6 are the EC 46-day ensemble mean on a coarser grid, so they are smoother and less certain.")
 else:
-    r = build(kind, period, model, **kw)
+    r = build(kind, period, model, vs=vs_norm, **kw)
     if r is None:
         st.info("This map isn't available from the stored data (for example, the model didn't return that variable, or the EC 46-day weeks weren't built). Check the Status page.")
         st.stop()
-    zmin, zmax = zrange([r[2]], kind)
-    st.plotly_chart(draw(r, zmin, zmax), use_container_width=True)
+    zmin, zmax = zrange([r[2]], "Model diff" if vs_norm else kind)
+    st.plotly_chart(draw(r, zmin, zmax, cs=ANOM_CS), use_container_width=True)
     vals = r[2]
     z = MP.idw(r[0], r[1], vals, lons, lats)
     zl = z[land]
