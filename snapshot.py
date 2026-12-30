@@ -93,6 +93,11 @@ def main():
     try:
         if MP.due(now):
             print("maps", MP.build(start, now), flush=True)
+            print("maps extra", MP.build_extra(start), flush=True)
+    except Exception:
+        traceback.print_exc()
+    try:
+        print("maps normals", MP.norm_step(), flush=True)
     except Exception:
         traceback.print_exc()
     try:
