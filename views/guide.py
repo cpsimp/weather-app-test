@@ -19,7 +19,7 @@ heating (HDD) or cooling (CDD) people will need.
 **How the app is laid out** (the menu runs across the top)
 - **Desk:** *Today* (the one-glance page), *Models* (region and model detail with normals), *Run vs Run* (what changed since the last run) and *Scorecard* (which models have actually been right).
 - **Trader:** *Trader tools* (storage weeks, odds of exceeding a number, peak-load temperatures, gas freeze-off watch, wind and solar).
-- **Weather:** *Weather Lab* (horizons, evolution, anomaly map, season, risk map, brief) *Forecast* (everyday city weather and map) and *Analogs* (past years that looked like now).
+- **Weather:** *Weather Lab* (horizons, evolution, anomaly map, season, risk map, brief) *Forecast* (everyday city weather and map) and *Analogs* (past years that looked like now) and *Maps* (forecast maps of HDD/CDD, temperature, snow, precip and gusts).
 - **Reference:** *Summary* (printable), this *Guide*, and *Status* (is the data fresh and healthy?).
 
 **Your selections follow you.** Region, HDD/CDD and Weighting are shared, so pick PJM West and CDD once and every page uses them.
@@ -52,6 +52,13 @@ Every saved forecast day is later compared with what was observed. Pick a region
 - **Blend weights:** the standard weights next to **skill-tuned** weights (half standard, half proportional to 1 / mean-squared-error). A model's weight only moves once it has 40+ scored days in that lead week. Turn on *Skill-tuned* on Today to see the whole outlook with these weights.
 - **Backtest:** weights learned on the older 60% of recent snapshots, scored on the newer 40%. Early on there is too little history, so treat it as a sanity check.
 """)
+    with st.expander("Maps"):
+        st.markdown("""Forecast maps of the lower 48, rebuilt twice a day by the snapshot job.
+- **Weeks 1-2** come from two deterministic models (ECMWF IFS and GFS) on a 1.5° grid; *Blend* is their simple average. Degree-days are base 65°F, summed over the week.
+- **Weeks 3-6** are the EC 46-day ensemble mean on a coarser 3° grid, so they are smoother and much less certain.
+- **Model diff** shows GFS minus ECMWF: red means GFS is higher than ECMWF (warmer for temperature, more demand for HDD/CDD, so colder for HDD).
+- *All weeks* stacks the weekly maps on one shared color scale so you can see the pattern evolve.
+- Maps are interpolated between grid points, so they show the pattern, not exact city values.""")
     with st.expander("Analogs"):
         st.markdown("""
 Finds the past years (1991 on) that look most like now, then shows what happened in weeks 3-6. **Match on** chooses what "look like" means:
