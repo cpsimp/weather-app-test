@@ -37,7 +37,8 @@ BLUE_RED = [[0, "#2166ac"], [0.25, "#92c5de"], [0.5, "#f2f2f2"], [0.75, "#f4a582
 RED_BLUE = [[1 - a, c] for a, c in reversed(BLUE_RED)]
 N = D.map_extra("norm")
 n_have = len(N["rows"]) if N else 0
-norm_ready = n_have >= 8
+NEED = 15
+norm_ready = n_have >= NEED
 vs_norm = False
 ANOM_CS = None
 lons, lats, land = D.map_lattice()
@@ -169,7 +170,8 @@ if kind in ("HDD", "CDD", "Temperature"):
         if vs_norm:
             ANOM_CS = RED_BLUE if kind == "HDD" else BLUE_RED
     else:
-        st.caption(f"Showing totals for now. The difference-from-normal view turns on by itself once the normals are built ({n_have} of about 50 points so far; the snapshot job adds a few each run).")
+        st.toggle(f"Vs normal ({MP.NORM_YEARS[0]}-{MP.NORM_YEARS[1]} average)", value=False, disabled=True, key=f"mp_vsx_{kind}")
+        st.caption(f"Showing totals for now. The difference-from-normal view turns on by itself once the normals are built ({n_have} of {NEED} points needed, about 50 in all; the snapshot job adds 12 per run).")
 show_cities = o1.toggle("Cities", value=True, key="mp_cities")
 show_labels = o2.toggle("City names", value=False, key="mp_labels")
 show_basins = o3.toggle("Gas basins", value=kind in ("HDD", "Min temp", "Gusts"), key="mp_basins")
