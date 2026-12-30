@@ -3,7 +3,7 @@ import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, streamlit as st
 import json
-from . import core as C, runs as R, trader as TR, pre as PRE, score as SC, analog as AN, hist as HI
+from . import core as C, runs as R, trader as TR, pre as PRE, score as SC, analog as AN, hist as HI, maps as MP
 
 REGS = list(C.REG)
 
@@ -40,7 +40,7 @@ def _pre(rel, fresh=True, max_h=14):
 def pre_status():
     """(name, present, fresh, run-iso) for the Status page."""
     out = []
-    for rel in ("pre/odds.json", "pre/extras.json", "obs.json", "score.json"):
+    for rel in ("pre/odds.json", "pre/extras.json", "obs.json", "score.json", "maps/grid.json"):
         raw, fr = _pre(rel, fresh=False), _pre(rel)
         out.append((rel, raw is not None, fr is not None, (raw or {}).get("run") or (raw or {}).get("T")))
     return out
@@ -272,3 +272,21 @@ def oni_table():
 @st.cache_data(ttl=3600, show_spinner=False)
 def wx_hist(reg, mode):
     return HI.region_wx(reg, mode, today(), _pre("obs.json", fresh=False))
+
+
+def maps_data():
+    """Stored map grid (written by the 08Z / 20Z snapshot runs), or None. Not date-checked: the page shows its age."""
+    return _pre("maps/grid.json", fresh=False)
+
+
+def map_states():
+    p = _pre("maps/states.json", fresh=False)
+    return p["lines"] if p else None
+
+
+@st.cache_data(show_spinner=False)
+def map_lattice():
+    """(lons, lats, land mask) of the fine lattice the maps are drawn on."""
+    lons, lats = MP.fine_lattice()
+    LO, LA = np.meshgrid(lons, lats)
+    return lons, lats, MP.land_mask(LO, LA)
