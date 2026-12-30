@@ -279,3 +279,185 @@ def reduce(A, a, b, how):
         if how == "sum" and seg.shape[1] < (b - a):  # fewer days than asked: scale up
             v = v * (b - a) / seg.shape[1]
     return np.where(ok, v, np.nan)
+
+
+# ================================================================ phase 2: normals, ensemble probabilities, 500 mb
+NORM_YEARS = (2011, 2025)   # recent 15-year daily normal (30 years of archive calls would take ~9 days of API quota)
+NORM_PER_RUN = 6
+ENS_MODEL = "ecmwf_ifs025"
+Z_LATS = np.arange(20, 70.1, 5.0)
+Z_LONS = np.arange(-170, -49.9, 5.0)
+_LEAP = dt.date(2024, 1, 1)
+
+
+def doy_index(d):
+    """0..365 index of a date's month/day (Feb 29 has its own slot)."""
+    return (dt.date(2024, d.month, d.day) - _LEAP).days
+
+
+def idw_pts(plat, plon, vals, qlat, qlon, k=8, power=2.0):
+    """IDW from scattered points to scattered query points (numpy only)."""
+    plat, plon, vals = np.asarray(plat, float), np.asarray(plon, float), np.asarray(vals, float)
+    ok = ~np.isnan(vals)
+    plat, plon, vals = plat[ok], plon[ok], vals[ok]
+    qlat, qlon = np.asarray(qlat, float)[:, None], np.asarray(qlon, float)[:, None]
+    d = np.hypot((qlon - plon[None, :]) * np.cos(np.radians(qlat)), qlat - plat[None, :])
+    kk = min(k, len(vals))
+    idx = np.argpartition(d, kk - 1, axis=1)[:, :kk]
+    dd = np.take_along_axis(d, idx, 1)
+    w = 1.0 / np.maximum(dd, 0.05) ** power
+    return (w * vals[idx]).sum(1) / w.sum(1)
+
+
+def norm_points():
+    """Every third lattice point (4.5 degree spacing), where daily normals are stored."""
+    return [p for p in grid_points() if round((p[0] - 24.5) / STEP) % 3 == 0 and round((p[1] + 124.5) / STEP) % 3 == 0]
+
+
+def _smooth_circ(a, n=11):
+    a = np.asarray(a, float)
+    h = n // 2
+    return np.mean([np.roll(a, s) for s in range(-h, h + 1)], axis=0)
+
+
+def _norm_from_series(times, temps):
+    """Daily mean temps -> smoothed day-of-year normals of temperature, HDD and CDD (366 values each)."""
+    t = np.array([np.nan if x is None else x for x in temps], float)
+    idx = np.array([doy_index(dt.date.fromisoformat(x)) for x in times])
+    out = {}
+    for name, f in (("t", t), ("h", np.clip(65 - t, 0, None)), ("c", np.clip(t - 65, 0, None))):
+        m = np.full(366, np.nan)
+        for i in range(366):
+            v = f[idx == i]
+            v = v[~np.isnan(v)]
+            if len(v):
+                m[i] = v.mean()
+        if np.isnan(m).any():
+            m = np.where(np.isnan(m), np.nanmean(m), m)
+        out[name] = [round(float(x), 1) for x in _smooth_circ(m)]
+    return out
+
+
+def norm_step(log=print, max_pts=NORM_PER_RUN, pause=20):
+    """Add up to max_pts missing points to data/maps/norm.json. Returns (done, total)."""
+    f = _dir() / "norm.json"
+    pts = norm_points()
+    N = json.loads(f.read_text()) if f.exists() else {}
+    if N.get("years") != list(NORM_YEARS):
+        N = dict(years=list(NORM_YEARS), rows={})
+    rows = N["rows"]
+    todo = [p for p in pts if f"{p[0]},{p[1]}" not in rows][:max_pts]
+    for p in todo:
+        try:
+            raw = _get(C.ARCH, dict(latitude=p[0], longitude=p[1], start_date=f"{NORM_YEARS[0]}-01-01", end_date=f"{NORM_YEARS[1]}-12-31",
+                                    daily="temperature_2m_mean", temperature_unit="fahrenheit", timezone="UTC"), tries=4)
+            raw = raw[0] if isinstance(raw, list) else raw
+            rows[f"{p[0]},{p[1]}"] = _norm_from_series(raw["daily"]["time"], raw["daily"]["temperature_2m_mean"])
+        except Exception as e:
+            log("maps normals failed", p, str(e)[:60], flush=True)
+            break
+        time.sleep(pause)
+    if todo:
+        N["run"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        f.write_text(json.dumps(N))
+    done = sum(1 for p in pts if f"{p[0]},{p[1]}" in rows)
+    return done, len(pts)
+
+
+def norm_value(N, var, d0, n_days, how):
+    """Normal over n_days starting d0, at each stored point: (lat[], lon[], vals[]). how 'sum' or 'mean'."""
+    la, lo, v = [], [], []
+    idx = [doy_index(d0 + dt.timedelta(days=i)) for i in range(n_days)]
+    for key, r in (N or {}).get("rows", {}).items():
+        a, b = key.split(",")
+        x = np.array(r[var])[idx]
+        la.append(float(a)); lo.append(float(b))
+        v.append(float(x.sum() if how == "sum" else x.mean()))
+    return np.array(la), np.array(lo), np.array(v)
+
+
+def norm_at(N, var, d0, n_days, how, qlat, qlon):
+    la, lo, v = norm_value(N, var, d0, n_days, how)
+    if len(v) < 8:
+        return None
+    return idw_pts(la, lo, v, qlat, qlon)
+
+
+def _members(d, var):
+    ks = [k for k in d if k == var or k.startswith(var + "_member")]
+    return np.array([[np.nan if x is None else x for x in d[k]] for k in ks], float) if ks else None
+
+
+def fetch_ens(T, log=print, pause=10):
+    """ECMWF ENS at ~3 degree points: per point and week, the member values of HDD, CDD, coldest low and snowfall."""
+    pts = [p for p in grid_points() if round((p[0] - 24.5) / STEP) % 2 == 0 and round((p[1] + 124.5) / STEP) % 2 == 0]
+    base = dict(daily="temperature_2m_mean,temperature_2m_min,snowfall_sum", temperature_unit="fahrenheit", precipitation_unit="inch", timezone=C.TZ, forecast_days=15, models=ENS_MODEL)
+    out = {"pts": [], "wk": {"1": {"hdd": [], "cdd": [], "tmin": [], "snow": []}, "2": {"hdd": [], "cdd": [], "tmin": [], "snow": []}}}
+    for ch in _chunks(pts, 8):
+        try:
+            raw = _get(C.ENS, dict(base, **C._loc(ch)))
+        except Exception as e:
+            log("maps ens chunk failed", str(e)[:60], flush=True)
+            continue
+        raw = raw if isinstance(raw, list) else [raw]
+        for p, it in zip(ch, raw):
+            d = it["daily"]
+            tm, tn, sn = _members(d, "temperature_2m_mean"), _members(d, "temperature_2m_min"), _members(d, "snowfall_sum")
+            if tm is None:
+                continue
+            out["pts"].append(list(p))
+            for w, (a, b) in (("1", (0, 7)), ("2", (7, 14))):
+                seg = tm[:, a:b]
+                ok = seg.shape[1] == 7
+                def fix(x, nd):
+                    return [None if np.isnan(v) else round(float(v), nd) for v in x]
+                out["wk"][w]["hdd"].append(fix(np.clip(65 - seg, 0, None).sum(1), 0) if ok else [])
+                out["wk"][w]["cdd"].append(fix(np.clip(seg - 65, 0, None).sum(1), 0) if ok else [])
+                out["wk"][w]["tmin"].append(fix(tn[:, a:b].min(1), 0) if tn is not None and ok else [])
+                out["wk"][w]["snow"].append(fix(np.nansum(sn[:, a:b], 1), 1) if sn is not None and ok else [])
+        time.sleep(pause)
+    if len(out["pts"]) < 20:
+        raise RuntimeError("too few ensemble points")
+    out["T"] = T.isoformat()
+    out["run"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    return out
+
+
+def fetch_z500(T, log=print, pause=10):
+    """500 mb height (dam) at 12Z each day, ECMWF and GFS, on a 5 degree North America / Pacific / Atlantic lattice."""
+    pts = [(float(a), float(b)) for a in Z_LATS for b in Z_LONS]
+    out = {"pts": [list(p) for p in pts], "models": {}}
+    for key, mid in MODELS.items():
+        rows = []
+        for ch in _chunks(pts, 25):
+            raw = _get(C.FCST, dict(hourly="geopotential_height_500hPa", timezone="UTC", forecast_days=16, models=mid, **C._loc(ch)))
+            raw = raw if isinstance(raw, list) else [raw]
+            for it in raw:
+                h = it["hourly"]
+                v = h["geopotential_height_500hPa"]
+                sel = [v[i] for i, t in enumerate(h["time"]) if t.endswith("T12:00")]
+                out.setdefault("dates", [t[:10] for t in h["time"] if t.endswith("T12:00")])
+                rows.append([None if x is None else round(x / 10.0, 1) for x in sel])
+            time.sleep(pause)
+        out["models"][key] = rows
+    out["T"] = T.isoformat()
+    out["run"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    return out
+
+
+def build_extra(T, log=print):
+    """Ensemble probabilities and 500 mb height (each best-effort), plus a few more normal points."""
+    res = {}
+    for name, fn, fname in (("ens", lambda: fetch_ens(T, log), "ens.json"), ("z500", lambda: fetch_z500(T, log), "z500.json")):
+        try:
+            (_dir() / fname).write_text(json.dumps(fn()))
+            res[name] = "ok"
+        except Exception as e:
+            res[name] = f"failed: {str(e)[:70]}"
+    return res
+
+
+def z_lattice():
+    lons = np.arange(Z_LONS[0], Z_LONS[-1] + 0.1, 1.0)
+    lats = np.arange(Z_LATS[0], Z_LATS[-1] + 0.1, 1.0)
+    return lons, lats
