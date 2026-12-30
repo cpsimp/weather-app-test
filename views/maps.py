@@ -165,11 +165,11 @@ style = st.segmented_control("Style", ["Smooth", "Grid cells"], default="Smooth"
 o1, o2, o3 = st.columns(3)
 if kind in ("HDD", "CDD", "Temperature"):
     if norm_ready:
-        vs_norm = st.toggle(f"Vs normal ({MP.NORM_YEARS[0]}-{MP.NORM_YEARS[1]} average)", value=False, key="mp_vs")
+        vs_norm = st.toggle(f"Vs normal ({MP.NORM_YEARS[0]}-{MP.NORM_YEARS[1]} average)", value=kind in ("HDD", "CDD"), key=f"mp_vs_{kind}")
         if vs_norm:
             ANOM_CS = RED_BLUE if kind == "HDD" else BLUE_RED
     else:
-        st.caption(f"Anomaly view unlocks once the normals are built ({n_have} of about 50 points so far; the snapshot job adds a few each run).")
+        st.caption(f"Showing totals for now. The difference-from-normal view turns on by itself once the normals are built ({n_have} of about 50 points so far; the snapshot job adds a few each run).")
 show_cities = o1.toggle("Cities", value=True, key="mp_cities")
 show_labels = o2.toggle("City names", value=False, key="mp_labels")
 show_basins = o3.toggle("Gas basins", value=kind in ("HDD", "Min temp", "Gusts"), key="mp_basins")
