@@ -107,6 +107,8 @@ def build_step(T, budget=8, max_seconds=15 * 60, log=print):
             log("hist", what, c, flush=True)
         except Exception as e:
             log("hist FAILED", c, str(e)[:80], flush=True)
+            if "daily" in str(e).lower():  # Open-Meteo's daily quota is used up: stop, a later run resumes
+                break
         time.sleep(15)
     return done, max(0, len(todo) - done)
 
