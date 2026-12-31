@@ -165,7 +165,7 @@ Past day 15 only GEFS, GEPS and EC 46d reach, so weeks 3-6 lean on fewer models 
 12Z is 7 am. A new run appears in the app a few hours after its start time. The app saves a snapshot four times a day and compares like with like (12Z vs 12Z, or 00Z vs 12Z).
 
 **Regions and weighting.** Every region is a set of cities. A **Weighting** switch at the top of each page (it follows you between pages) picks how they are combined:
-- **Load-weighted:** a few cities with hand-picked shares standing in for where demand is (for example PJM RTO = Philadelphia 35%, Columbus 30%, Chicago 35%).
+- **Load-weighted:** cities weighted by where demand is. PJM, NYISO and ERCOT use each zone's share of winter electric load (Dec-Feb averages from Grid Status), mapped to the nearest city. ConUS Gas uses each state's residential and commercial gas deliveries (EIA 2024), mapped to nearest cities. The exact shares are on the Status page.
 - **Population-weighted:** more cities weighted by approximate metro population (PJM RTO uses 11 cities from Chicago to Richmond; ConUS Gas uses 14 big metros coast to coast).
 - In both, degree-days are calculated **city by city and then weighted**, not by averaging temperatures first. That matters: a 20°F city and an 80°F city average to 50°F (15 HDD), but the true weighted HDD is 22.5.
 - Normals are built the same way, from each city's own 30-year and 10-year history, so forecast and normal always match.
