@@ -75,7 +75,12 @@ def main():
         names = C.list_snaps()
         first = dt.date.fromisoformat(C.load_snap(names[0])["start"]) if names else start
         since = min(first, start - dt.timedelta(days=45))
-        obs = PRE.fetch_obs(start, since)
+        prev_obs = None
+        try:
+            prev_obs = json.loads((C.DATA / "obs.json").read_text())
+        except Exception:
+            pass
+        obs = PRE.fetch_obs(start, since, prev_obs)
         PRE.write_obs(obs)
         print("obs ok", since, flush=True)
     except Exception:
