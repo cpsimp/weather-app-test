@@ -78,17 +78,20 @@ def all_cities():
     return list(dict.fromkeys(c for r in C.REG for c in C.cities(r)))
 
 
-def fetch_obs(T, since):
-    """Daily mean temperature, precipitation and snowfall per city from `since` to yesterday (archive, then the forecast API's past days for the newest week)."""
+def fetch_obs(T, since, prev=None):
+    """Daily mean temperature, precipitation and snowfall per city from `since` to yesterday (archive, then the forecast API's past days for the newest week).
+    With `prev` (the saved obs.json) only days that became final since the last run are pulled from the archive, plus the newest week; older days are kept as stored."""
     cs = all_cities()
     P = [(*C.CITIES[c], c) for c in cs]
     VARS = ("temperature_2m_mean", "precipitation_sum", "snowfall_sum")
     base = dict(daily=",".join(VARS), temperature_unit="fahrenheit", precipitation_unit="inch", timezone=C.TZ)
     arch_end = T - dt.timedelta(days=6)
+    fin = prev.get("final") if prev and prev.get("from", "9") <= since.isoformat() and all(c in prev.get("cities", {}) for c in cs) else None
+    arch_start = max(since, dt.date.fromisoformat(fin) + dt.timedelta(days=1)) if fin else since
     series = {v: [[] for _ in cs] for v in VARS}
     raws = []
-    if since <= arch_end:
-        raws.append(C.get_multi(C.ARCH, dict(base, start_date=since.isoformat(), end_date=arch_end.isoformat()), P))
+    if arch_start <= arch_end:
+        raws.append(C.get_multi(C.ARCH, dict(base, start_date=arch_start.isoformat(), end_date=arch_end.isoformat()), P))
     raws.append(C.get_multi(C.FCST, dict(base, past_days=7, forecast_days=1), P))
     for raw in raws:
         for i, it in enumerate(raw):
@@ -99,10 +102,22 @@ def fetch_obs(T, since):
         for c, parts in zip(cs, series[v]):
             s = pd.concat(parts)
             s = s[~s.index.duplicated(keep="last")].sort_index()
-            s = s[(s.index < T.isoformat()) & (s.index >= since.isoformat())]
-            res[v][c] = {d: (None if np.isnan(x) else round(float(x), 2 if v != "temperature_2m_mean" else 1)) for d, x in s.items()}
-    return dict(T=T.isoformat(), **{"from": since.isoformat(), "through": (T - dt.timedelta(days=1)).isoformat()},
-                cities=res["temperature_2m_mean"], precip=res["precipitation_sum"], snow=res["snowfall_sum"])
+            s = s[(s.index < T.isoformat()) & (s.index >= arch_start.isoformat())]
+            new = {d: (None if np.isnan(x) else round(float(x), 2 if v != "temperature_2m_mean" else 1)) for d, x in s.items()}
+            if fin:  # keep the stored final days, replace everything from the first re-fetched day on
+                key = {"temperature_2m_mean": "cities", "precipitation_sum": "precip", "snowfall_sum": "snow"}[v]
+                old = {d: x for d, x in prev[key].get(c, {}).items() if d <= fin}
+                old.update(new)
+                new = old
+            res[v][c] = new
+    final = max(fin, arch_end.isoformat()) if fin else arch_end.isoformat()
+    if arch_end < since:
+        final = None
+    out = dict(T=T.isoformat(), **{"from": since.isoformat(), "through": (T - dt.timedelta(days=1)).isoformat()},
+               cities=res["temperature_2m_mean"], precip=res["precipitation_sum"], snow=res["snowfall_sum"])
+    if final:
+        out["final"] = final
+    return out
 
 
 def write_obs(obs):
