@@ -27,19 +27,21 @@ CITIES = {
     "Boston": (42.36, -71.06), "Detroit": (42.33, -83.05), "Minneapolis": (44.98, -93.27), "Seattle": (47.61, -122.33),
 }
 MODES = {"load": "Load-weighted", "pop": "Population-weighted"}
-# load = hand-picked load shares (original weights). pop = approximate metro populations in millions (2020-ish); normalised on use.
+# load = shares of winter (Dec-Feb 2023-26) zonal load from Grid Status, mapped to the nearest tracked city (PJM, NYISO, ERCOT; the Dominion split is an estimate);
+# ConUS Gas = 2024 EIA residential + commercial gas deliveries by state (Natural Gas Annual table 15), mapped to nearest cities (Rockies use a Minneapolis/Seattle blend).
+# (previously: hand-picked load shares.) pop = approximate metro populations in millions (2020-ish); normalised on use.
 REG = {
-    "PJM RTO": dict(load={"Philadelphia": .35, "Columbus": .30, "Chicago": .35},
+    "PJM RTO": dict(load={"Columbus": 0.171, "Philadelphia": 0.155, "Chicago": 0.109, "Pittsburgh": 0.102, "Cleveland": 0.08, "Newark": 0.077, "Ashburn": 0.072, "Cincinnati": 0.072, "Richmond": 0.048, "Norfolk": 0.04, "Baltimore": 0.038, "Washington DC": 0.035},
                     pop={"Chicago": 9.6, "Washington DC": 6.4, "Philadelphia": 6.2, "Newark": 3.5, "Baltimore": 2.8, "Pittsburgh": 2.4, "Cincinnati": 2.3,
                          "Columbus": 2.1, "Cleveland": 2.1, "Norfolk": 1.8, "Richmond": 1.3}, states="PA,NJ,MD,DE,DC,VA,WV,OH,IL,IN,KY,MI"),
-    "PJM East": dict(load={"Philadelphia": .40, "Newark": .35, "Washington DC": .25},
+    "PJM East": dict(load={"Philadelphia": 0.474, "Newark": 0.235, "Baltimore": 0.117, "Washington DC": 0.108, "Pittsburgh": 0.066},
                      pop={"Washington DC": 6.4, "Philadelphia": 6.2, "Newark": 3.5, "Baltimore": 2.8, "Pittsburgh": 2.4}, states="PA,NJ,MD,DE,DC"),
-    "PJM West": dict(load={"Columbus": .45, "Chicago": .55},
+    "PJM West": dict(load={"Columbus": 0.333, "Chicago": 0.213, "Cleveland": 0.157, "Pittsburgh": 0.156, "Cincinnati": 0.141},
                      pop={"Chicago": 9.6, "Pittsburgh": 2.4, "Cincinnati": 2.3, "Columbus": 2.1, "Cleveland": 2.1}, states="OH,IL,IN,KY,MI,WV"),
-    "PJM DOM": dict(load={"Richmond": .45, "Ashburn": .35, "Norfolk": .20}, pop={"Ashburn": 3.0, "Norfolk": 1.8, "Richmond": 1.3}, states="VA,NC"),
-    "NYISO": dict(load={"New York": .72, "Albany": .28}, pop={"New York": 11.0, "Buffalo": 1.2, "Albany": 1.1, "Rochester": 1.1, "Syracuse": .66}, states="NY"),
-    "ERCOT": dict(load={"Dallas": .52, "Houston": .48}, pop={"Dallas": 7.6, "Houston": 7.1, "San Antonio": 2.6, "Austin": 2.3}, states="TX"),
-    "ConUS Gas": dict(load={"New York": .30, "Chicago": .30, "Houston": .22, "Atlanta": .18},
+    "PJM DOM": dict(load={"Ashburn": .45, "Richmond": .30, "Norfolk": .25}, pop={"Ashburn": 3.0, "Norfolk": 1.8, "Richmond": 1.3}, states="VA,NC"),
+    "NYISO": dict(load={"New York": 0.559, "Syracuse": 0.144, "Albany": 0.135, "Buffalo": 0.099, "Rochester": 0.064}, pop={"New York": 11.0, "Buffalo": 1.2, "Albany": 1.1, "Rochester": 1.1, "Syracuse": .66}, states="NY"),
+    "ERCOT": dict(load={"Dallas": 0.524, "Houston": 0.243, "San Antonio": 0.154, "Austin": 0.079}, pop={"Dallas": 7.6, "Houston": 7.1, "San Antonio": 2.6, "Austin": 2.3}, states="TX"),
+    "ConUS Gas": dict(load={"Chicago": 0.124, "Los Angeles": 0.097, "Minneapolis": 0.089, "New York": 0.067, "Dallas": 0.062, "Atlanta": 0.061, "Seattle": 0.057, "Detroit": 0.056, "Newark": 0.047, "Boston": 0.037, "Richmond": 0.037, "Cincinnati": 0.032, "Columbus": 0.03, "Pittsburgh": 0.03, "Philadelphia": 0.027, "Houston": 0.026, "Phoenix": 0.023, "Cleveland": 0.019, "Baltimore": 0.019, "Albany": 0.018, "Buffalo": 0.018, "Miami": 0.011, "San Antonio": 0.005, "Austin": 0.005, "Washington DC": 0.003},
                       pop={"New York": 20.1, "Los Angeles": 13.2, "Chicago": 9.6, "Dallas": 7.6, "Houston": 7.1, "Washington DC": 6.4, "Philadelphia": 6.2,
                            "Atlanta": 6.1, "Miami": 6.1, "Phoenix": 5.0, "Boston": 4.9, "Detroit": 4.4, "Seattle": 4.0, "Minneapolis": 3.7}, states="NY,IL,TX,GA,PA,OH"),
 }
@@ -408,4 +410,3 @@ def rev_alerts(cur, prev, thr=ALERT_THR, mode="load"):
             if v is not None and abs(v) >= thr:
                 out.append(dict(region=reg, metric=col.upper(), rev=round(v, 1)))
     return out
-
