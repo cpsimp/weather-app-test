@@ -16,7 +16,7 @@ S = M.get("seasonal")
 have = [k for k in ("ecmwf", "gfs") if k in M["models"]]
 try:
     age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(M["run"])).total_seconds() / 3600
-    st.caption(f"Grid built {M['run'][:16]}Z ({age:.0f}h ago). Weeks 1-2: ECMWF IFS and GFS point forecasts on a 1.5° grid. Weeks 3-6: EC 46-day ensemble mean on a coarser 3° grid.")
+    st.caption(f"Grid built {M['run'][:16]}Z ({age:.0f}h ago). Weeks 1-2: ECMWF IFS and GFS point forecasts on a 1.5° grid. Weeks 3-6: EC 46-day ensemble mean on a coarser 6° grid.")
 except Exception:
     pass
 
@@ -37,7 +37,7 @@ BLUE_RED = [[0, "#2166ac"], [0.25, "#92c5de"], [0.5, "#f2f2f2"], [0.75, "#f4a582
 RED_BLUE = [[1 - a, c] for a, c in reversed(BLUE_RED)]
 N = D.map_extra("norm")
 n_have = len(N["rows"]) if N else 0
-NEED = 15
+NEED = 20
 norm_ready = n_have >= NEED
 vs_norm = False
 ANOM_CS = None
@@ -79,7 +79,7 @@ if kind == "Probability":
         v = "h" if "HDD" in ptype else "c"
         nv = MP.norm_at(N, v, T + dt.timedelta(days=7 * (w - 1)), 7, "sum", ep[:, 0], ep[:, 1]) if norm_ready else None
         if nv is None:
-            st.info(f"Needs the daily normals, which are still being built ({n_have} of about 50 points). Each snapshot run adds a few.")
+            st.info(f"Needs the daily normals ({n_have} of about 52 points built). Run the build-normals workflow once on GitHub (Actions tab).")
             st.stop()
     key = {"HDD": "hdd", "CDD": "cdd"}.get(ptype.split()[1], None) if "above normal" in ptype else ("tmin" if ptype.startswith("Coldest") else "snow")
     prob = []
@@ -100,7 +100,7 @@ if kind == "Probability":
                              contours=dict(coloring="fill", showlines=False), line=dict(width=0), connectgaps=False,
                              colorbar=dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text="% of ensemble members", side="top")), hovertemplate="%{z:.0f}%<extra></extra>"))
     basemap(fig, [-125.5, -66.0], [24.0, 49.8], 1.28)
-    fig.update_layout(title=dict(text=f"Chance that {ptype.lower()}" + (f" {thr}{'°F' if key == 'tmin' else ' in'}" if thr is not None else "") + f", {wk_label(w)}<br><sup>EC ENS members, {MP.ENS_MODEL}, 3° grid</sup>", x=0.01, font=dict(size=15)))
+    fig.update_layout(title=dict(text=f"Chance that {ptype.lower()}" + (f" {thr}{'°F' if key == 'tmin' else ' in'}" if thr is not None else "") + f", {wk_label(w)}<br><sup>EC ENS members, {MP.ENS_MODEL}, 6° grid</sup>", x=0.01, font=dict(size=15)))
     st.plotly_chart(fig, use_container_width=True)
     st.caption("Share of the 51 ECMWF ensemble members that meet the condition. 50% means a coin flip; on the HDD map blue means likely colder than normal. Snowfall and low-temperature thresholds apply to the whole week (sum of snowfall, coldest daily low).")
     st.stop()
@@ -171,7 +171,7 @@ if kind in ("HDD", "CDD", "Temperature"):
             ANOM_CS = RED_BLUE if kind == "HDD" else BLUE_RED
     else:
         st.toggle(f"Vs normal ({MP.NORM_YEARS[0]}-{MP.NORM_YEARS[1]} average)", value=False, disabled=True, key=f"mp_vsx_{kind}")
-        st.caption(f"Showing totals for now. The difference-from-normal view turns on by itself once the normals are built ({n_have} of {NEED} points needed, about 50 in all; the snapshot job adds 12 per run).")
+        st.caption(f"Showing totals for now. The difference-from-normal view turns on by itself once the normals are built ({n_have} of {NEED} points needed, about 52 in all; run the build-normals workflow once on GitHub (Actions tab, Run workflow). It only needs to run once).")
 show_cities = o1.toggle("Cities", value=True, key="mp_cities")
 show_labels = o2.toggle("City names", value=False, key="mp_labels")
 show_basins = o3.toggle("Gas basins", value=kind in ("HDD", "Min temp", "Gusts"), key="mp_basins")
