@@ -79,7 +79,7 @@ def weighting():
     def _set():
         ss["_wm"] = keys[[C.MODES[k] for k in keys].index(ss["w_wm"])]
     st.radio("Weighting", [C.MODES[k] for k in keys], index=keys.index(ss["_wm"]), horizontal=True, key="w_wm", on_change=_set, label_visibility="collapsed",
-             help="Load-weighted: a few cities weighted by electrical/gas demand. Population-weighted: more cities weighted by metro population. "
+             help="Load-weighted: cities weighted by electric load (power regions) or gas deliveries (ConUS Gas). Population-weighted: more cities weighted by metro population. "
                   "Both weight degree-days city by city.")
     return ss["_wm"]
 
