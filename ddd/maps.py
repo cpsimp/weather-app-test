@@ -284,7 +284,7 @@ def reduce(A, a, b, how):
 
 
 # ================================================================ phase 2: normals, ensemble probabilities, 500 mb
-NORM_YEARS = (2016, 2025)   # recent 10-year daily normal (long archive pulls are expensive against the daily API quota)
+NORM_YEARS = (2011, 2025)   # recent 15-year daily normal; matches the file already stored in the repo (changing this rebuilds it)
 NORM_PER_RUN = 4
 ENS_MODEL = "ecmwf_ifs025"
 Z_LATS = np.arange(20, 70.1, 5.0)
@@ -312,8 +312,8 @@ def idw_pts(plat, plon, vals, qlat, qlon, k=8, power=2.0):
 
 
 def norm_points():
-    """Every fourth lattice point (6 degree spacing), where daily normals are stored."""
-    return [p for p in grid_points() if round((p[0] - 24.5) / STEP) % 4 == 0 and round((p[1] + 124.5) / STEP) % 4 == 0]
+    """Every third lattice point (4.5 degree spacing), where daily normals are stored (52 points)."""
+    return [p for p in grid_points() if round((p[0] - 24.5) / STEP) % 3 == 0 and round((p[1] + 124.5) / STEP) % 3 == 0]
 
 
 def _smooth_circ(a, n=11):
