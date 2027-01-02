@@ -116,6 +116,8 @@ def get(url, params, tries=3):
             if re.search(r"(daily|hourly) api request limit", str(e), re.I):
                 raise QuotaError(str(e)) from e
             if i < tries - 1:
+                if JOB["deadline"] is not None:
+                    print("retry", url.split("/")[2], str(e)[:80], flush=True)
                 time.sleep(_retry_wait(e, i))
     raise err
 

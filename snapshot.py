@@ -89,12 +89,9 @@ def main():
         PRE.write_obs(obs)
         return f"since {since}, {SC.build(start, obs)['n_snaps']} snapshots scored"
 
-    def maps():
-        return f"{MP.build(start, now)} {MP.build_extra(start)}" if MP.due(now) else "not due"
-
     steps = [("odds", lambda: PRE.write_odds(odds, start, now), False), ("weeks", lambda: PRE.write_weeks(weeks, start, now), False),
              ("spread", lambda: PRE.write_spread(members, start, now), False),
-             ("observed + scorecard", obs_and_score, True), ("extras", lambda: PRE.build_extras(start, now), True), ("maps", maps, True)]
+             ("observed + scorecard", obs_and_score, True), ("extras", lambda: PRE.build_extras(start, now), True), ("maps", lambda: MP.build_due(start, now), True)]
     status = {}
     for step, fn, downloads in steps:
         if downloads and quota:  # only a used-up quota stops the downloads; a few timeouts must not

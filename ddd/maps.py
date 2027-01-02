@@ -22,7 +22,9 @@ LON0, LON1, LAT0, LAT1 = -125.0, -66.0, 24.0, 50.0
 MODELS = {"ecmwf": "ecmwf_ifs025", "gfs": "gfs_seamless"}
 DAILY = {"tmean": "temperature_2m_mean", "tmin": "temperature_2m_min", "precip": "precipitation_sum", "snow": "snowfall_sum", "gust": "wind_gusts_10m_max"}
 ROUND = {"tmean": 1, "tmin": 1, "precip": 2, "snow": 2, "gust": 0}
-MAPS_EVERY_H = 20  # rebuild when the grid is older than this: once a day, and a late or failed run is made up by the next one
+MAPS_EVERY_H = 20  # rebuild a map when it is older than this: once a day, and a late or failed run is made up by the next one
+GRID_MAX_H = 26  # a grid this old is built before the small maps
+GRID_MINUTES = 27  # what the grid needs at Open-Meteo's per-minute limit
 
 
 def _dir():
@@ -116,6 +118,7 @@ def _get(url, params, tries=3):
             err = e
             if "daily" in str(e).lower():
                 break
+            print("maps retry", str(e)[:80], flush=True)
             time.sleep(65 if "limit" in str(e).lower() else 5)
     raise err
 
@@ -206,13 +209,46 @@ def fetch_states(log=print):
     return None
 
 
+def ens_ok(E):
+    """Enough of the country to draw a probability map from? (A run that is cut short only has part of it.)"""
+    return bool(E) and len(E["pts"]) >= 0.8 * len(norm_points())
+
+
 def due(now):
-    """Rebuild about once a day, or when a file is missing or unreadable."""
-    try:
-        run = json.loads((C.DATA / "maps" / "grid.json").read_text())["run"]
-        return now - dt.datetime.fromisoformat(run) >= dt.timedelta(hours=MAPS_EVERY_H)
-    except Exception:
-        return True
+    """Which maps to build this run, in order: each about once a day, or when its file is missing, unreadable or incomplete.
+    The two small ones go first. The grid takes most of the job's time, so it waits for a later run when too little is left, but never beyond GRID_MAX_H."""
+    age = {}
+    for k in ("ens", "z500", "grid"):
+        try:
+            d = json.loads((C.DATA / "maps" / f"{k}.json").read_text())
+            age[k] = (now - dt.datetime.fromisoformat(d["run"])).total_seconds() / 3600 if k != "ens" or ens_ok(d) else np.inf
+        except Exception:
+            age[k] = np.inf
+    todo = [k for k in age if age[k] >= MAPS_EVERY_H]
+    return sorted(todo, key=lambda k: k != "grid") if age["grid"] >= GRID_MAX_H else todo
+
+
+def build_due(T, now, log=print):
+    """Build what is due. A map that fails keeps its previous file and is tried again by the next run; the others are not affected. Raises if any failed."""
+    todo, res = due(now), {}
+    for k in todo:
+        left = C.JOB["deadline"] - time.time() if C.JOB["deadline"] else np.inf
+        if k == "grid" and k != todo[0] and left < GRID_MINUTES * 60:
+            res[k] = "left for the next run"
+            continue
+        try:
+            if k == "grid":
+                res[k] = str(build(T, now, log))
+            else:
+                d = fetch_ens(T, log) if k == "ens" else fetch_z500(T, log)
+                (_dir() / f"{k}.json").write_text(json.dumps(d))
+                res[k] = "ok"
+        except Exception as e:
+            res[k] = f"failed: {str(e)[:70]}"
+        log("maps", k, res[k], flush=True)
+    if any(v.startswith("failed") for v in res.values()):
+        raise RuntimeError("; ".join(f"{k} {v}" for k, v in res.items()))
+    return ", ".join(f"{k} {v}" for k, v in res.items()) or "not due"
 
 
 def build(T, now, log=print):
@@ -227,8 +263,14 @@ def build(T, now, log=print):
         except Exception as e:
             out["status"][key] = f"failed: {str(e)[:70]}"
         log("maps", key, out["status"][key], flush=True)
-    if not out["models"]:
-        raise RuntimeError("no model data for the maps")
+    if len(out["models"]) < len(MODELS):
+        try:
+            old = json.loads((_dir() / "grid.json").read_text())
+            keep = len(old["models"]) == len(MODELS) and now - dt.datetime.fromisoformat(old["run"]) < dt.timedelta(hours=48)
+        except Exception:
+            keep = False
+        if keep or not out["models"]:  # a complete grid from yesterday beats half of today's
+            raise RuntimeError("; ".join(f"{k} {v}" for k, v in out["status"].items()))
     coarse = [p for p in pts if round((p[0] - 24.5) / STEP) % 4 == 0 and round((p[1] + 124.5) / STEP) % 4 == 0]
     try:
         out["seasonal"] = fetch_weekly_seasonal(coarse, T, log)
@@ -406,6 +448,8 @@ def fetch_ens(T, log=print, pause=10):
     for ch in _chunks(pts, 8):
         try:
             raw = _get(C.ENS, dict(base, **C._loc(ch)))
+        except C.QuotaError:
+            raise
         except Exception as e:
             log("maps ens chunk failed", str(e)[:60], flush=True)
             continue
@@ -426,8 +470,8 @@ def fetch_ens(T, log=print, pause=10):
                 out["wk"][w]["tmin"].append(fix(tn[:, a:b].min(1), 0) if tn is not None and ok else [])
                 out["wk"][w]["snow"].append(fix(np.nansum(sn[:, a:b], 1), 1) if sn is not None and ok else [])
         time.sleep(pause)
-    if len(out["pts"]) < 10:
-        raise RuntimeError("too few ensemble points")
+    if not ens_ok(out):
+        raise RuntimeError(f"only {len(out['pts'])} of {len(pts)} ensemble points")
     out["T"] = T.isoformat()
     out["run"] = dt.datetime.now(dt.timezone.utc).isoformat()
     return out
@@ -453,18 +497,6 @@ def fetch_z500(T, log=print, pause=10):
     out["T"] = T.isoformat()
     out["run"] = dt.datetime.now(dt.timezone.utc).isoformat()
     return out
-
-
-def build_extra(T, log=print):
-    """Ensemble probabilities and 500 mb height (each best-effort), plus a few more normal points."""
-    res = {}
-    for name, fn, fname in (("ens", lambda: fetch_ens(T, log), "ens.json"), ("z500", lambda: fetch_z500(T, log), "z500.json")):
-        try:
-            (_dir() / fname).write_text(json.dumps(fn()))
-            res[name] = "ok"
-        except Exception as e:
-            res[name] = f"failed: {str(e)[:70]}"
-    return res
 
 
 def z_lattice():

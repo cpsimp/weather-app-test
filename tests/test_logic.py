@@ -72,11 +72,39 @@ def test_each_city_is_downloaded_once_and_failures_retried(web):
     assert len(asked) == len(C.CITIES) + 3 * 4  # one clean pass plus three retries of one group
 
 
+def _aged(now, **hours):
+    full = [[0, 0]] * len(MP.norm_points())
+    for k, h in hours.items():
+        f = C.DATA / "maps" / f"{k}.json"
+        f.unlink(missing_ok=True)
+        if h is not None:
+            f.write_text(json.dumps({"run": (now - dt.timedelta(hours=h)).isoformat(), "pts": full, "models": {"ecmwf": 1, "gfs": 1}}))
+
+
 def test_maps_due_by_age(web):
-    f = C.DATA / "maps" / "grid.json"
     now = dt.datetime(2027, 1, 2, 9, tzinfo=UTC)
-    for hours, want in ((6, False), (18, False), (24, True)):
-        f.write_text(json.dumps({"run": (now - dt.timedelta(hours=hours)).isoformat()}))
-        assert MP.due(now) is want
-    f.unlink()
-    assert MP.due(now)
+    for ages, want in (((6, 6, 6), []), ((18, 18, 24), ["grid"]), ((24, 24, 24), ["ens", "z500", "grid"]), ((2, None, 2), ["z500"]), ((2, None, 30), ["grid", "z500"])):
+        _aged(now, **dict(zip(("ens", "z500", "grid"), ages)))
+        assert MP.due(now) == want, ages
+
+
+def test_partial_ensemble_map_is_due_and_never_saved(web):
+    now = dt.datetime.now(UTC)
+    _aged(now, ens=1, z500=1, grid=1)
+    f = C.DATA / "maps" / "ens.json"
+    f.write_text(json.dumps({"run": now.isoformat(), "pts": [[0, 0]] * 16}))
+    assert MP.due(now) == ["ens"]
+    before, n = f.read_text(), []
+    web.fail = lambda u, p: (n.append(1) or requests.Timeout("slow")) if len(n) or "ensemble" in u and len(web.calls) > 2 else None
+    with pytest.raises(RuntimeError):
+        MP.build_due(C.today_est(), now)
+    assert f.read_text() == before
+
+
+def test_grid_waits_when_time_is_short(web, monkeypatch):
+    import time
+    now = dt.datetime.now(UTC)
+    _aged(now, ens=24, z500=24, grid=24)
+    monkeypatch.setitem(C.JOB, "deadline", time.time() + 20 * 60)
+    assert "grid left for the next run" in MP.build_due(C.today_est(), now)
+    assert MP.due(now) == ["grid"]

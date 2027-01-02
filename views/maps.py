@@ -64,8 +64,8 @@ def basemap(fig, xr, yr, ratio):
 
 if kind == "Probability":
     E = D.map_extra("ens")
-    if not E:
-        st.info("The ensemble grid is built once a day by the snapshot job. Run the workflow once and it will appear.")
+    if not MP.ens_ok(E):
+        st.info("The ensemble grid is missing or only partly downloaded. It is built once a day by the snapshot job, which tries again on its next run.")
         st.stop()
     T = dt.date.fromisoformat(E["T"])
     c1, c2, c3 = st.columns(3)
