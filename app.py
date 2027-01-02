@@ -26,5 +26,6 @@ try:
     pg = st.navigation(pages, position="top")  # top menu: works on a phone, no hidden sidebar
 except TypeError:
     pg = st.navigation(pages)  # older Streamlit: sidebar menu
+ui.sync_url()
 ui.freshness()
 pg.run()

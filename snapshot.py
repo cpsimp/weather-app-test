@@ -2,27 +2,38 @@
 import datetime as dt, json, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from ddd import core as C, runs as R, pre as PRE, score as SC, hist as HI, maps as MP
+import numpy as np
+from ddd import core as C, runs as R, pre as PRE, score as SC, maps as MP
 
 KEEP = 150
 
 
+MODEL_MINUTES, JOB_MINUTES = 25, 45  # time budgets; the workflow kills the job (and loses everything) at 60
+
+
 def one(job):
-    reg, mk, start = job
-    try:
-        times, T = C.fetch_raw_members(reg, mk, start)
-        res, odds = {}, {}
-        for md in C.MODES:
-            Tw, H, Cd = C.weigh(T, C.wvec(reg, md))
-            daily, _ = C.stats(times, Tw, H, Cd, C.MODELS[mk][1])
-            if daily.empty:
-                raise RuntimeError("empty series")
-            res[md] = {k: [round(r.hdd, 2), round(r.cdd, 2)] for k, r in daily.iterrows()}
-            if mk in PRE.ODDS_MODELS:
-                odds[md] = PRE.member_periods(Tw, H, Cd)
-        return reg, mk, res, odds, None
-    except Exception as e:
-        return reg, mk, None, None, f"{reg}/{mk}: {e}"
+    """One model for every region: each city is downloaded once, then weighted region by region."""
+    mk, start = job
+    out, errs = {}, []
+    times, city, err = C.fetch_city_members(mk, start)
+    for reg in C.REG:
+        try:
+            miss = [c for c in C.cities(reg) if c not in city]
+            if miss:
+                raise RuntimeError(f"missing {', '.join(miss)} ({str(err)[:120]})")
+            T = np.stack([city[c] for c in C.cities(reg)])
+            r = {}
+            for md in C.MODES:
+                Tw, H, Cd = C.weigh(T, C.wvec(reg, md))
+                daily, weeks = C.stats(times, Tw, H, Cd, C.MODELS[mk][1])
+                if daily.empty:
+                    raise RuntimeError("empty series")
+                r[md] = dict(daily={k: [round(x.hdd, 2), round(x.cdd, 2)] for k, x in daily.iterrows()}, weeks=weeks,
+                             odds=PRE.member_periods(Tw, H, Cd) if mk in PRE.ODDS_MODELS else None)
+            out[reg] = r
+        except Exception as e:
+            errs.append(f"{reg}/{mk}: {e}")
+    return mk, out, errs, isinstance(err, C.QuotaError)
 
 
 def main():
@@ -31,20 +42,23 @@ def main():
     (C.DATA / "normals" / "city").mkdir(parents=True, exist_ok=True)
     prev_names = C.list_snaps()
     prev = C.load_snap(prev_names[-1]) if prev_names else None
-    out, errs = {md: {r: {} for r in C.REG} for md in C.MODES}, []
-    odds = {md: {r: {} for r in C.REG} for md in C.MODES}
-    with ThreadPoolExecutor(4) as ex:
-        for reg, mk, m, od, err in ex.map(one, [(r, mk, start) for r in C.REG for mk in C.MODELS]):
-            print(reg, mk, "ok" if m else err, flush=True)
-            if m:
-                for md, v in m.items():
-                    out[md][reg][mk] = v
-                for md, v in (od or {}).items():
-                    odds[md][reg][mk] = v
-            else:
-                errs.append(err)
-    fetch_errs = len(errs)
-    heavy_ok = fetch_errs <= 2  # many model errors usually means Open-Meteo's quota is used up: skip the optional downloads below
+    t0 = time.time()
+    C.JOB["deadline"] = t0 + MODEL_MINUTES * 60
+    blank = lambda: {md: {r: {} for r in C.REG} for md in C.MODES}
+    out, odds, weeks, errs, quota = blank(), blank(), blank(), [], False
+    with ThreadPoolExecutor(2) as ex:  # two at a time: more than that makes Open-Meteo throttle us
+        for mk, regs, er, q in ex.map(one, [(mk, start) for mk in C.MODELS]):
+            print(mk, f"{len(regs)}/{len(C.REG)} regions", *er, flush=True)
+            errs += er
+            quota |= q
+            for reg, r in regs.items():
+                for md, v in r.items():
+                    out[md][reg][mk], weeks[md][reg][mk] = v["daily"], v["weeks"]
+                    if v["odds"]:
+                        odds[md][reg][mk] = v["odds"]
+    if not any(out["load"].values()):
+        raise SystemExit("no model data at all: " + "; ".join(errs[:3]))  # fail loudly rather than save an empty snapshot
+    C.JOB["deadline"] = t0 + JOB_MINUTES * 60
     runs = {mk: dict(zip(("init", "src"), (i.isoformat(), src))) for mk in C.MODELS for i, src in [R.label_init(mk, now)]}
     snap = dict(ver=2, run=now.isoformat(), start=start.isoformat(), data=out, errors=errs, runs=runs)
     name = f"{now:%Y-%m-%d_%H%M}"
@@ -60,49 +74,36 @@ def main():
         body.unlink()
     print("saved", name, "errors:", errs[:5], flush=True)
 
-    # ---- everything below is best-effort: a failure never loses the snapshot saved above
-    try:
-        PRE.write_odds(odds, start, now)
-        print("pre odds ok", flush=True)
-    except Exception:
-        traceback.print_exc()
-    obs = None
-    if not heavy_ok:
-        print("SKIPPING optional downloads: model fetch errors =", fetch_errs, flush=True)
-    try:
-        if not heavy_ok:
-            raise RuntimeError("skipped")
+    # ---- everything below is best-effort and independent: a failure never loses the snapshot saved above, or the other steps
+    def obs_and_score():
         names = C.list_snaps()
-        first = dt.date.fromisoformat(C.load_snap(names[0])["start"]) if names else start
-        since = min(first, start - dt.timedelta(days=45))
-        prev_obs = None
+        since = min(dt.date.fromisoformat(C.load_snap(names[0])["start"]), start - dt.timedelta(days=45))
         try:
             prev_obs = json.loads((C.DATA / "obs.json").read_text())
         except Exception:
-            pass
+            prev_obs = None
         obs = PRE.fetch_obs(start, since, prev_obs)
         PRE.write_obs(obs)
-        print("obs ok", since, flush=True)
-    except Exception:
-        traceback.print_exc()
-    try:
-        if not heavy_ok:
-            raise RuntimeError("skipped")
-        print("extras", PRE.build_extras(start, now), flush=True)
-    except Exception:
-        traceback.print_exc()
-    try:
-        if obs:
-            sc = SC.build(start, obs)
-            print("score ok", sc["n_snaps"], "snapshots", flush=True)
-    except Exception:
-        traceback.print_exc()
-    try:
-        if heavy_ok and MP.due(now):
-            print("maps", MP.build(start, now), flush=True)
-            print("maps extra", MP.build_extra(start), flush=True)
-    except Exception:
-        traceback.print_exc()
+        return f"since {since}, {SC.build(start, obs)['n_snaps']} snapshots scored"
+
+    def maps():
+        return f"{MP.build(start, now)} {MP.build_extra(start)}" if MP.due(now) else "not due"
+
+    steps = [("odds", lambda: PRE.write_odds(odds, start, now), False), ("weeks", lambda: PRE.write_weeks(weeks, start, now), False),
+             ("observed + scorecard", obs_and_score, True), ("extras", lambda: PRE.build_extras(start, now), True), ("maps", maps, True)]
+    status = {}
+    for step, fn, downloads in steps:
+        if downloads and quota:  # only a used-up quota stops the downloads; a few timeouts must not
+            status[step] = "skipped: Open-Meteo quota or time budget used up"
+        else:
+            try:
+                status[step] = f"ok {fn() or ''}".strip()
+            except Exception as e:
+                traceback.print_exc()
+                quota |= isinstance(e, C.QuotaError)
+                status[step] = f"failed: {str(e)[:120]}"
+        print(step, status[step], flush=True)
+    (C.DATA / "job.json").write_text(json.dumps(dict(run=now.isoformat(), minutes=round((time.time() - t0) / 60, 1), steps=status)))
 
 
 if __name__ == "__main__":

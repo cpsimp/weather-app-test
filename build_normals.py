@@ -1,7 +1,7 @@
 """One-time (then monthly) job: every download that only needs to be done once.
 
   1. per-city 30-year degree-day normals        -> data/normals/city/
-  2. 1991-to-date city weather history          -> data/hist/ (also tops up cities more than 30 days stale)
+  2. 1991-to-date city weather history          -> data/hist/ (also tops up cities more than 10 days stale)
   3. AO / NAO / PNA history and the ONI table   -> data/hist/
   4. daily temperature normals for the Maps page -> data/maps/norm.json
 

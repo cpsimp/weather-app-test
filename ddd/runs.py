@@ -8,6 +8,7 @@ META = "https://api.open-meteo.com/data/{}/static/meta.json"
 META_ID = {"ecens": "ecmwf_ifs025", "aifs": "ecmwf_aifs025_ensemble", "gefs": "ncep_gefs05", "geps": "cmc_gem_geps",
            "icon": "dwd_icon_eps", "ukmo": "ukmo_global_ensemble_20km", "ec46": "ecmwf_seasonal"}  # best effort; falls back to inference
 CYCLES = {"ecens": (0, 12), "aifs": (0, 6, 12, 18), "gefs": (0, 6, 12, 18), "geps": (0, 12), "icon": (0, 12), "ukmo": (0, 12), "ec46": (0,)}
+MAX_BEHIND = 48  # hours: a model whose newest saved run trails the region's newest run by more than this is left out of "latest run" blends
 LAG = {"ecens": 8, "aifs": 6, "gefs": 5, "geps": 6, "icon": 5, "ukmo": 6, "ec46": 9}  # hours from init until Open-Meteo has it
 
 
@@ -62,6 +63,7 @@ def run_store_multi(regs, limit=80, mode="load"):
 def run_store(reg, limit=80, mode="load"):
     return run_store_multi([reg], limit, mode)[reg]
 
+
 def find_prior(runs, latest, hours, tol=3):
     """Run initialised `hours` before `latest`: (init, df, 'exact'|'approx') or None. Never returns the latest itself."""
     target = latest - dt.timedelta(hours=hours)
@@ -76,8 +78,11 @@ def pair(reg, hours, store=None, mode="load"):
     """Latest run per model and the run initialised `hours` earlier. Returns (cur, prior, info) dicts keyed by model."""
     S = store if store is not None else run_store(reg, mode=mode)
     cur, prv, info = {}, {}, {}
+    newest = max((max(rn) for rn in S.values()), default=None)
     for mk, rn in S.items():
         L = max(rn)
+        if newest - L > dt.timedelta(hours=MAX_BEHIND):
+            continue
         cur[mk] = rn[L][0]
         p = find_prior(rn, L, hours)
         if p:

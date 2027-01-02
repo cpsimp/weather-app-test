@@ -9,8 +9,7 @@ import numpy as np, pandas as pd
 from . import core as C, pre as PRE, analog as AN
 
 START = "1991-01-01"
-STALE_DAYS = 30  # re-extend a city's file when its last day is older than this
-ONI_REFRESH_DAYS = 20
+STALE_DAYS = 10  # (monthly job, so the gap to data/obs.json stays covered) re-extend a city's file when its last day is older than this
 
 
 def _dir():
@@ -132,13 +131,12 @@ def indices_step(T, log=print):
             f.write_text(json.dumps(out))
             log("hist indices saved", list(out), flush=True)
     g = d / "oni.json"
-    if not g.exists() or (time.time() - g.stat().st_mtime) > ONI_REFRESH_DAYS * 86400:
-        try:
-            tab = AN.fetch_oni_table()
-            g.write_text(json.dumps({f"{y}-{m}": v for (y, m), v in tab.items()}))
-            log("hist oni saved", len(tab), flush=True)
-        except Exception as e:
-            log("hist oni FAILED", str(e)[:60], flush=True)
+    try:  # this step only runs in the monthly job (file times can't be used: a fresh checkout makes every file look new)
+        tab = AN.fetch_oni_table()
+        g.write_text(json.dumps({f"{y}-{m}": v for (y, m), v in tab.items()}))
+        log("hist oni saved", len(tab), flush=True)
+    except Exception as e:
+        log("hist oni FAILED", str(e)[:60], flush=True)
 
 
 # ---------------------------------------------------------------- reading (used by the app)
@@ -158,6 +156,15 @@ def load_oni():
     if not f.exists():
         return None
     return {tuple(int(x) for x in k.split("-")): v for k, v in json.loads(f.read_text()).items()}
+
+
+def latest_oni():
+    """('SON 2026', value) from the saved table, or None."""
+    t = load_oni()
+    if not t:
+        return None
+    y, m = max(t)
+    return f"{AN.SEASONS[m - 1]} {y}", t[(y, m)]
 
 
 def city_frame(city, obs, T):

@@ -1,6 +1,5 @@
 import datetime as dt
 import numpy as np, pandas as pd, streamlit as st
-import streamlit.components.v1 as components
 from ddd import core as C, runs as R, ui, data as D
 
 st.markdown("""<style>
@@ -58,10 +57,9 @@ def build(col):
         d1, d2, d3 = list(b.index[:7]), list(b.index[7:14]), list(b.index[14:35])
         nm = norm(r, mode)
         cr, pr, _ = R.pair(r, H, S.get(r, {}))
-        bc = C.blend_daily({k: (v, {}) for k, v in cr.items()}, T.isoformat()) if cr else None
-        bp = C.blend_daily({k: (v, {}) for k, v in pr.items()}, T.isoformat()) if pr else None
+        bc, bp = C.like_for_like(cr, pr, T.isoformat())
         d14 = list(b.index[:14])
-        rev = R.rev_strict(bc, bp, d14, col) if bc is not None and bp is not None else None
+        rev = R.rev_strict(bc, bp, d14, col)
         n1 = nsum(nm, d1, NW, col)
         n2 = nsum(nm, d2, NW, col)
         n3 = nsum(nm, d3, NW, col)
@@ -82,7 +80,7 @@ for k, df in tabs.items():
         st.write("No data.")
         continue
     st.dataframe(df.style.format({c: "{:+.0f}" if ("vs" in c or "chg" in c) else "{:.0f}" for c in df.columns if c != "Region"}, na_rep="n/a"),
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
 
 
 # ---------------- ensemble spread, P10/P90 and outlier members ----------------
@@ -199,7 +197,7 @@ wdf = pd.DataFrame(wrows)
 st.subheader(f"{reg}: {mtr} weekly range, all ensemble members")
 if len(wdf):
     st.dataframe(wdf.style.format({c: "{:.0f}" for c in ["P10", "Mean", "P90", f"Normal ({nrm})"]} | {c: "{:+.0f}" for c in [f"Mean vs {nrm}", "P10 vs normal", "P90 vs normal"]}, na_rep="n/a"),
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
     st.caption("Members from every available ensemble pooled with each model weighted equally. P10 and P90 are the 10th and 90th percentile of weekly degree-day totals "
                "(90% of members fall between them for a typical week).")
 
@@ -243,7 +241,7 @@ if dm:
         fig.add_scatter(x=xs, y=[nm_r.get(d[5:], [np.nan] * 4)[(0 if mc == "H" else 1) + 2 * NW] for d in t15], name=f"{nrm} normal", line=dict(color="#facc15", dash="dash"))
     fig.update_layout(height=380, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.22), yaxis_title=f"{mtr} per day", hovermode="x unified")
     fig.update_xaxes(tickformat="%a %b %d", dtick=2 * 86400000, tickangle=-45)
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     st.caption("Next 15 days, every ensemble member pooled. Dotted lines are the three most extreme individual members at each end, which show how far a future run could swing.")
 
 # outlier summary
@@ -262,7 +260,7 @@ if res:
     pdf = pd.DataFrame(prow)
     with st.expander("Per-model detail (P10/P90 and tails)"):
         st.dataframe(pdf.style.format({f"{mtr} P10": "{:.0f}", f"{mtr} mean": "{:.0f}", f"{mtr} P90": "{:.0f}", "Cold tail %": "{:.0f}", "Warm tail %": "{:.0f}",
-                                       "Coldest vs mean °F": "{:+.1f}", "Warmest vs mean °F": "{:+.1f}"}), hide_index=True, use_container_width=True)
+                                       "Coldest vs mean °F": "{:+.1f}", "Warmest vs mean °F": "{:+.1f}"}), hide_index=True, width="stretch")
         st.caption("Cold/warm tail % = share of that model's members below the pooled 10th / above the pooled 90th percentile weekly mean temperature. About 10% is normal; "
                    "20%+ means that model's spread is skewed and the blended forecast could shift that way.")
 
@@ -293,7 +291,7 @@ if scan_on:
             rows.append(row)
     scan = pd.DataFrame(rows)
     if len(scan):
-        st.dataframe(scan.style.format({c: "{:.0f}" for c in scan.columns if c not in ("Region", "Skew flag")}, na_rep="n/a"), hide_index=True, use_container_width=True)
+        st.dataframe(scan.style.format({c: "{:.0f}" for c in scan.columns if c not in ("Region", "Skew flag")}, na_rep="n/a"), hide_index=True, width="stretch")
         st.caption("Weekly degree-day totals starting today. 'Skew flag' = a model has 20%+ of members in the cold / warm tail that week.")
 
 # risk flags
@@ -311,7 +309,7 @@ for r in regs:
     elif len(al):
         risk.append({"Region": r, "Days flagged": 0, "First": "", "Detail": "", "NWS alerts": len(al)})
 if risk:
-    st.dataframe(pd.DataFrame(risk), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(risk), hide_index=True, width="stretch")
 else:
     st.write("No flagged weather risks.")
 
@@ -341,7 +339,7 @@ def html_doc():
 
 
 c1, c2 = st.columns(2)
-c1.download_button("⬇️ Download printable page (HTML)", html_doc(), file_name=f"degree-day-summary-{T}.html", mime="text/html", use_container_width=True)
+c1.download_button("⬇️ Download printable page (HTML)", html_doc(), file_name=f"degree-day-summary-{T}.html", mime="text/html", width="stretch")
 with c2:
-    components.html("<button onclick='window.parent.print()' style='width:100%;padding:9px;border-radius:10px;border:1px solid #2a3d63;"
+    st.iframe("<button onclick='window.parent.print()' style='width:100%;padding:9px;border-radius:10px;border:1px solid #2a3d63;"
                     "background:#14213a;color:#fff;font-size:15px;cursor:pointer'>🖨️ Print this page</button>", height=48)

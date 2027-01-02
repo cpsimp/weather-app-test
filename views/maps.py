@@ -7,9 +7,12 @@ T = C.today_est()
 st.title("🗺️ Maps")
 M = D.maps_data()
 if not M:
-    st.info("Maps are built by the snapshot job on its 08Z and 20Z runs (with the updated snapshot.py in the repo). Run the model-snapshot workflow once and they will appear.")
+    st.info("Maps are built once a day by the snapshot job. Run the model-snapshot workflow once and they will appear.")
     st.stop()
 
+T = dt.date.fromisoformat(M["T"])  # day 1 of the stored grid: weeks, labels and normals all count from here, not from today
+if (C.today_est() - T).days > 1:
+    st.warning(f"These maps were built on {T:%a %b %d}, so week 1 starts then. Newer ones are made by the daily snapshot job (see Status).")
 pts = np.array(M["pts"], float)
 dates = M.get("dates") or []
 S = M.get("seasonal")
@@ -21,7 +24,7 @@ except Exception:
     pass
 
 KINDS = ["HDD", "CDD", "Temperature", "Min temp", "Snowfall", "Precip", "Gusts", "Model diff", "Probability", "500 mb"]
-kind = st.segmented_control("Map", KINDS, default="HDD" if st.session_state.get("_met", "hdd") == "hdd" else "CDD", key="mp_kind", label_visibility="collapsed") or "HDD"
+kind = st.segmented_control("Map", KINDS, default="HDD" if st.session_state.get("_met", "HDD") == "HDD" else "CDD", key="mp_kind", label_visibility="collapsed") or "HDD"
 
 WEEKS = ["Wk1", "Wk2", "Wk3", "Wk4", "Wk5", "Wk6"]
 PER = {"Days 1-3": (0, 3), "Days 1-7": (0, 7), "Days 8-14": (7, 14), "Days 1-16": (0, 16)}
@@ -62,8 +65,9 @@ def basemap(fig, xr, yr, ratio):
 if kind == "Probability":
     E = D.map_extra("ens")
     if not E:
-        st.info("The ensemble grid is built by the 08Z / 20Z snapshot runs. Run the workflow once and it will appear.")
+        st.info("The ensemble grid is built once a day by the snapshot job. Run the workflow once and it will appear.")
         st.stop()
+    T = dt.date.fromisoformat(E["T"])
     c1, c2, c3 = st.columns(3)
     ptype = c1.selectbox("Chance that", ["Week HDD is above normal", "Week CDD is above normal", "Coldest low is at or below", "Snowfall is at or above"], key="mp_pt")
     w = int(c2.selectbox("Week", ["Wk1", "Wk2"], key="mp_pw")[2])
@@ -101,15 +105,16 @@ if kind == "Probability":
                              colorbar=dict(orientation="h", y=-0.06, x=0.5, xanchor="center", len=0.85, thickness=10, title=dict(text="% of ensemble members", side="top")), hovertemplate="%{z:.0f}%<extra></extra>"))
     basemap(fig, [-125.5, -66.0], [24.0, 49.8], 1.28)
     fig.update_layout(title=dict(text=f"Chance that {ptype.lower()}" + (f" {thr}{'°F' if key == 'tmin' else ' in'}" if thr is not None else "") + f", {wk_label(w)}<br><sup>EC ENS members, {MP.ENS_MODEL}, 6° grid</sup>", x=0.01, font=dict(size=15)))
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     st.caption("Share of the 51 ECMWF ensemble members that meet the condition. 50% means a coin flip; on the HDD map blue means likely colder than normal. Snowfall and low-temperature thresholds apply to the whole week (sum of snowfall, coldest daily low).")
     st.stop()
 
 if kind == "500 mb":
     Z = D.map_extra("z500")
     if not Z:
-        st.info("The 500 mb grid is built by the 08Z / 20Z snapshot runs. Run the workflow once and it will appear.")
+        st.info("The 500 mb grid is built once a day by the snapshot job. Run the workflow once and it will appear.")
         st.stop()
+    T = dt.date.fromisoformat(Z["T"])
     zp, zd = np.array(Z["pts"], float), Z["dates"]
     c1, c2 = st.columns(2)
     zper = c1.selectbox("Period", ["Wk1 mean", "Wk2 mean", "Day"], key="mp_zper")
@@ -140,7 +145,7 @@ if kind == "500 mb":
     basemap(fig, [-170, -50], [20, 70], 1.45)
     when = f"day {zday} ({zd[zday - 1]})" if zday else f"{zper.split()[0]}, {wk_label(int(zper[2]))}"
     fig.update_layout(title=dict(text=f"500 mb height{' difference' if diff else ''}, {when}<br><sup>{zmod}, 12Z values, 5° grid</sup>", x=0.01, font=dict(size=15)))
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     st.caption("Ridges (warm colors, high heights) usually bring warmth downstream; troughs (blue, low heights) bring cold. Weekly maps average the 12Z heights. No anomaly shading yet, so compare the pattern with what you know of the season.")
     st.stop()
 
@@ -309,7 +314,7 @@ if kind in ("HDD", "CDD") and period == "All weeks":
         st.stop()
     zmin, zmax = zrange([r[2] for _, r in rs], "Model diff" if vs_norm else kind)
     for i, (w, r) in enumerate(rs):
-        st.plotly_chart(draw(r, zmin, zmax, height=330, bar=(i == len(rs) - 1), cs=ANOM_CS), use_container_width=True)
+        st.plotly_chart(draw(r, zmin, zmax, height=330, bar=(i == len(rs) - 1), cs=ANOM_CS), width="stretch")
     st.caption("All weeks share one color scale. Weeks 1-2 are blended deterministic forecasts; weeks 3-6 are the EC 46-day ensemble mean on a coarser grid, so they are smoother and less certain.")
 else:
     r = build(kind, period, model, vs=vs_norm, **kw)
@@ -317,7 +322,7 @@ else:
         st.info("This map isn't available from the stored data (for example, the model didn't return that variable, or the EC 46-day weeks weren't built). Check the Status page.")
         st.stop()
     zmin, zmax = zrange([r[2]], "Model diff" if vs_norm else kind)
-    st.plotly_chart(draw(r, zmin, zmax, cs=ANOM_CS), use_container_width=True)
+    st.plotly_chart(draw(r, zmin, zmax, cs=ANOM_CS), width="stretch")
     vals = r[2]
     z = MP.idw(r[0], r[1], vals, lons, lats)
     zl = z[land]
@@ -330,7 +335,7 @@ else:
         cv = MP.idw(r[0], r[1], vals, np.array([C.CITIES[c][1] for c in cn]), np.array([C.CITIES[c][0] for c in cn]))
         cv = np.diag(cv) if cv.ndim == 2 else cv
         tbl = pd.DataFrame({"City": cn, f"Value ({r[3]})": cv}).sort_values(f"Value ({r[3]})", ascending=False)
-        st.dataframe(tbl.style.format({f"Value ({r[3]})": f"{{:.{r[4]}f}}"}), hide_index=True, use_container_width=True)
+        st.dataframe(tbl.style.format({f"Value ({r[3]})": f"{{:.{r[4]}f}}"}), hide_index=True, width="stretch")
         st.caption("Interpolated from the nearest grid points, so treat it as approximate for a single city.")
     st.caption("Smooth view interpolates the grid points; Grid cells shows the raw 1.5° cells. State lines come from a public boundary file when it could be downloaded. "
                "No terrain detail: mountains and coasts are smoothed.")

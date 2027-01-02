@@ -1,16 +1,16 @@
 """Precomputed data written by the snapshot job (no Streamlit). The app reads these files when they are fresh and falls back to live downloads otherwise.
 
 data/pre/odds.json    ensemble member totals per period (for the odds tables)
+data/pre/weeks.json   weekly totals, P10 / P90 and tail odds per model (for the Models page)
 data/pre/extras.json  daily lows/highs, gas basins, events + alerts, indices, wind & solar
 data/obs.json         observed daily mean temperature per city (shared by the scorecard and the storage-week tables)
 """
 from __future__ import annotations
 import json, datetime as dt
-from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd
 from . import core as C, trader as TR
 
-PERIODS = {"Days 1-7": (0, 7), "Days 8-14": (7, 14), "Days 1-14": (0, 14), "Days 15-21": (14, 21), "Days 22-28": (21, 28)}
+PERIODS = {"Days 1-7": (0, 7), "Days 8-14": (7, 14), "Days 1-14": (0, 14), "Days 15-21": (14, 21), "Days 22-28": (21, 28), "Days 1-28": (0, 28)}
 ODDS_MODELS = ("ecens", "aifs", "gefs", "geps")
 ZONES = ("PJM", "ERCOT")
 RENEW_MODELS = ("ecens", "aifs", "gefs")
@@ -58,6 +58,11 @@ def member_periods(Tw, H, Cd):
 def write_odds(odds, T, now):
     """odds: {mode: {reg: {mk: member_periods}}}"""
     (_dir() / "odds.json").write_text(json.dumps(dict(T=T.isoformat(), run=now.isoformat(), data=odds)))
+
+
+def write_weeks(weeks, T, now):
+    """weeks: {mode: {reg: {mk: weekly stats}}} as returned by core.stats, for the Models page."""
+    (_dir() / "weeks.json").write_text(json.dumps(clean(dict(T=T.isoformat(), run=now.isoformat(), data=weeks))))
 
 
 def pooled_from(models, lab, col):
@@ -141,26 +146,33 @@ def actual_from_obs(reg, start_iso, mode, T, obs):
 
 
 # ---------------------------------------------------------------- extras
-def _ext(reg, start):
-    out = {m: {"low": [], "high": []} for m in C.MODES}
-    parts = {m: {} for m in C.MODES}
+def _ext_all(T):
+    """Daily low / high spread for every region. Each city is downloaded once per model and shared by the regions that use it."""
+    cs = all_cities()
+    got = {}
     for mk in ("ecens", "gefs"):
         try:
-            t, mm = TR.fetch_extremes_modes(reg, mk, start)
-            for m in C.MODES:
-                parts[m][mk] = (t, *mm[m])
-        except Exception:
-            pass
-    for m in C.MODES:
-        if parts[m]:
-            out[m]["low"] = TR.extremes_frame(parts[m], False).to_dict("records")
-            out[m]["high"] = TR.extremes_frame(parts[m], True).to_dict("records")
-    return reg, out
+            got[mk] = TR.fetch_minmax([(*C.CITIES[c], c) for c in cs], mk, T)
+        except Exception as e:
+            print("pre ext", mk, str(e)[:80], flush=True)
+    if not got:
+        raise RuntimeError("no model returned daily lows and highs")
+    out = {}
+    for reg in C.REG:
+        ix = [cs.index(c) for c in C.cities(reg)]
+        w = {mk: (t, TR.weigh_minmax(reg, mn[ix], mx[ix])) for mk, (t, mn, mx) in got.items()}
+        out[reg] = {m: {k: TR.extremes_frame({mk: (t, *v[m]) for mk, (t, v) in w.items()}, hot).to_dict("records") for k, hot in (("low", False), ("high", True))} for m in C.MODES}
+    return out
 
 
-def _events(reg):
-    fx, al = C.fetch_events(reg)
-    return reg, {"fx": fx.to_dict("records"), "al": al}
+def _events_all():
+    cs = all_cities()
+    day = dict(zip(cs, C.fetch_event_daily([(*C.CITIES[c], c) for c in cs])))
+    out = {}
+    for reg in C.REG:
+        fx, al = C.fetch_events(reg, [day[c] for c in C.cities(reg)])
+        out[reg] = {"fx": fx.to_dict("records"), "al": al}
+    return out
 
 
 def _renew(job):
@@ -182,23 +194,6 @@ def build_extras(T, now, log=print):
             secs[name] = f"failed: {str(e)[:80]}"
         log("pre", name, secs[name], flush=True)
 
-    def ext_all():
-        with ThreadPoolExecutor(3) as p:
-            return dict(p.map(lambda r: _ext(r, T), C.REG))
-
-    def events_all():
-        out = {}
-        with ThreadPoolExecutor(3) as p:
-            for fut in [p.submit(_events, r) for r in C.REG]:
-                try:
-                    r, v = fut.result()
-                    out[r] = v
-                except Exception:
-                    pass
-        if not out:
-            raise RuntimeError("no regions")
-        return out
-
     def basins():
         t, lows, snow, gust = TR.fetch_basins()
         return {"t": t, "lows": lows, "snow": snow, "gust": gust}
@@ -212,11 +207,7 @@ def build_extras(T, now, log=print):
                 errs.append(str(e)[:60])
         if not series:
             raise RuntimeError("; ".join(errs))
-        try:
-            oni = C.fetch_oni()
-        except Exception:
-            oni = None
-        return {"series": series, "oni": oni}
+        return {"series": series}
 
     def renew():
         out = {}
@@ -231,8 +222,8 @@ def build_extras(T, now, log=print):
             raise RuntimeError("no zone returned data")
         return out
 
-    sec("ext", ext_all)
-    sec("events", events_all)
+    sec("ext", lambda: _ext_all(T))
+    sec("events", _events_all)
     sec("basins", basins)
     sec("idx", idx)
     sec("renew", renew)
