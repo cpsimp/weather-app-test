@@ -1,0 +1,1 @@
+{"run": "2027-01-02T15:26:05.273020+00:00", "minutes": 45.2, "steps": {"odds": "ok", "weeks": "ok", "observed + scorecard": "ok since 2026-11-18, 53 snapshots scored", "extras": "ok {'ext': 'ok', 'events': 'ok', 'basins': 'ok', 'idx': 'ok', 'renew': 'ok'}", "maps": "ok {'ecmwf': 'ok', 'gfs': 'ok', 'seasonal': 'ok'} {'ens': 'ok', 'z500': 'failed: job time budget used up'}"}}
