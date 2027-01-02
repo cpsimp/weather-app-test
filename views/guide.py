@@ -91,7 +91,8 @@ Pick a region, metric, weighting, a model (or the blend) and which earlier run t
 - **Daily bar chart:** the latest run, day by day. The white dashed line is the earlier run; yellow and green dotted lines are the 30-year and 10-year normal.
 - **Weekly table:** *Δ run* = change vs the earlier run over the same dates. *Δ 30Y / Δ 10Y* = forecast minus normal. *P10 / P90* = low and high end of the ensemble members' weekly totals. *Tail %* = share of members that are extreme (cold for HDD, hot for CDD).
 - **Models by week grid:** every model's weekly total against the blend. Blue = colder than the blend, orange = milder (reversed for CDD).
-- **Load impact:** type in your own sensitivity (GW per degree-day) to translate the change vs the earlier run into an average load change.
+- **Load impact:** turns the change vs the earlier run into an average load change, with a sensitivity fitted to real load (or your own). ConUS Gas has no fit, so type in Bcf/d per degree-day.
+- **Load forecast (Today):** daily average and highest-hour GW for PJM, NYISO and ERCOT, fitted to three years of metered load with weekday, holiday and seasonal effects. It is a weather-driven estimate, not the grid operator's forecast.
 
 **Events:** active NWS alerts, a 16-day list of risk days for the worst city in the region, and a table for all regions.
 

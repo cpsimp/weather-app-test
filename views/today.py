@@ -118,6 +118,34 @@ else:
     fig.update_xaxes(type="category", tickangle=-60)
     st.plotly_chart(fig, width="stretch")
 
+    # ---- the same forecast in GW
+    try:
+        lo = D.load_outlook(reg, mode, bl, H)
+    except Exception as e:
+        lo = None
+        st.caption(f"Load forecast unavailable: {str(e)[:80]}")
+    if lo:
+        st.markdown("**What it means for electric load**")
+        g, g7 = lo["days"], lo["days"].iloc[:7]
+        pk = g7["peak"].idxmax()
+        k = st.columns(4)
+        vs_n = lambda a, b: None if b.isna().any() else f"{(a - b).mean():+.1f} GW vs normal"
+        k[0].metric("Avg load, next 7d", f"{g7['avg'].mean():.1f} GW", vs_n(g7["avg"], g7["avg_n"]), delta_color="off")
+        k[1].metric("Avg load, days 8-14", f"{g['avg'].iloc[7:14].mean():.1f} GW" if len(g) >= 14 else "n/a", vs_n(g["avg"].iloc[7:14], g["avg_n"].iloc[7:14]) if len(g) >= 14 else None, delta_color="off")
+        k[2].metric("Highest hour, next 7d", f"{g7['peak'].max():.1f} GW", f"{dt.date.fromisoformat(pk):%a %b %d}", delta_color="off", delta_arrow="off")
+        k[3].metric(f"Load change vs {H}h run", "n/a" if lo["rev"][7] is None else f"{lo['rev'][7]:+.1f} GW", None if lo["rev"][14] is None else f"{lo['rev'][14]:+.1f} GW over days 1-14", delta_color="off", delta_arrow="off")
+        f3 = go.Figure()
+        gl = [f"{dt.date.fromisoformat(d):%a %m-%d}" for d in g.index]
+        f3.add_trace(go.Scatter(x=gl, y=g["peak"], mode="lines+markers", name="Highest hour", line=dict(color="#ef553b")))
+        f3.add_trace(go.Scatter(x=gl, y=g["avg"], mode="lines+markers", name="Daily average", line=dict(color="#4c9be8")))
+        if g["avg_n"].notna().all():
+            f3.add_trace(go.Scatter(x=gl, y=g["avg_n"], mode="lines", name="Daily average, normal weather", line=dict(color="#cfd8dc", dash="dot")))
+        f3.update_layout(template="plotly_dark", height=280, margin=dict(l=10, r=10, t=30, b=10), title=f"{reg} load forecast", legend=dict(orientation="h", y=-0.4), yaxis_title="GW")
+        f3.update_xaxes(type="category", tickangle=-60)
+        st.plotly_chart(f3, width="stretch")
+        st.caption(f"Estimated from the blend's HDD and CDD, the weekday and holidays, fitted to metered load through {lo['through']}. On days it had not seen, with the weather that actually "
+                   f"happened, it missed the daily average by {lo['mape']['avg']:.1f}% and the highest hour by {lo['mape']['peak']:.1f}%. Forecast weather adds to that, more so after day 7.")
+
     # weekly table
     wr = []
     for w in range(4):
@@ -186,7 +214,17 @@ else:
 # ================================================================ all regions
 st.subheader("All regions")
 if dsk is not None and len(dsk):
-    fm = {c: "{:+.0f}" for c in dsk.columns if c.startswith("vs") or c.startswith("Δ")} | {"Next 14d": "{:.0f}"}
+    gw = {}
+    try:
+        for r_, b_ in D.blends(snaps[-1], mode).items():
+            o_ = D.load_outlook(r_, mode, b_)
+            gw[r_] = None if o_ is None else float((o_["days"]["avg"] - o_["days"]["avg_n"]).iloc[:7].mean())
+    except Exception:
+        gw = {}
+    if gw:
+        dsk = dsk.copy()
+        dsk.insert(3, "GW vs normal (7d)", dsk["Region"].map(gw).astype(float))
+    fm = {c: "{:+.0f}" for c in dsk.columns if c.startswith("vs") or c.startswith("Δ")} | {"Next 14d": "{:.0f}", "GW vs normal (7d)": "{:+.1f}"}
     hi = lambda r: ["background-color: rgba(76,155,232,.18)" if r["Region"] == reg else "" for _ in r]
     st.dataframe(dsk.style.format(fm, na_rep="n/a").apply(hi, axis=1), hide_index=True, width="stretch")
     mv = dsk.dropna(subset=[chg])

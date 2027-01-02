@@ -1,6 +1,6 @@
 """Model-run bookkeeping: which cycle (init time) each stored forecast came from, and run-vs-run matching."""
 from __future__ import annotations
-import datetime as dt, hashlib
+import datetime as dt
 import pandas as pd, requests
 from . import core as C
 
@@ -45,13 +45,11 @@ def run_store_multi(regs, limit=80, mode="load"):
         when = dt.datetime.strptime(name, "%Y-%m-%d_%H%M").replace(tzinfo=dt.timezone.utc)
         for reg in regs:
             for mk, m in C.snap_raw(sn, reg, mode).items():
-                df = pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"]).dropna() if m else pd.DataFrame()
-                if df.empty:
+                m = {d: v for d, v in m.items() if None not in v and v[0] == v[0] and v[1] == v[1]}
+                if not m or last.get((reg, mk)) == m:  # compare the saved numbers themselves: a table is only built for a new run
                     continue
-                h = hashlib.md5(df.round(2).to_csv().encode()).hexdigest()
-                if last.get((reg, mk)) == h:
-                    continue
-                last[(reg, mk)] = h
+                last[(reg, mk)] = m
+                df = pd.DataFrame.from_dict(m, orient="index", columns=["hdd", "cdd"])
                 info = sn.get("runs", {}).get(mk)
                 if info:
                     out[reg][mk][dt.datetime.fromisoformat(info["init"])] = (df, info["src"])

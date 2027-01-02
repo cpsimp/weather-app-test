@@ -3,7 +3,7 @@ import datetime as dt, json, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from ddd import core as C, runs as R, pre as PRE, score as SC, maps as MP
+from ddd import core as C, runs as R, pre as PRE, score as SC, maps as MP, spread as SP
 
 KEEP = 150
 
@@ -29,7 +29,8 @@ def one(job):
                 if daily.empty:
                     raise RuntimeError("empty series")
                 r[md] = dict(daily={k: [round(x.hdd, 2), round(x.cdd, 2)] for k, x in daily.iterrows()}, weeks=weeks,
-                             odds=PRE.member_periods(Tw, H, Cd) if mk in PRE.ODDS_MODELS else None)
+                             odds=PRE.member_periods(Tw, H, Cd) if mk in PRE.ODDS_MODELS else None,
+                             members=(list(times), (Tw, H, Cd)) if mk in SP.MODELS else None)
             out[reg] = r
         except Exception as e:
             errs.append(f"{reg}/{mk}: {e}")
@@ -45,7 +46,7 @@ def main():
     t0 = time.time()
     C.JOB["deadline"] = t0 + MODEL_MINUTES * 60
     blank = lambda: {md: {r: {} for r in C.REG} for md in C.MODES}
-    out, odds, weeks, errs, quota = blank(), blank(), blank(), [], False
+    out, odds, weeks, members, errs, quota = blank(), blank(), blank(), blank(), [], False
     with ThreadPoolExecutor(2) as ex:  # two at a time: more than that makes Open-Meteo throttle us
         for mk, regs, er, q in ex.map(one, [(mk, start) for mk in C.MODELS]):
             print(mk, f"{len(regs)}/{len(C.REG)} regions", *er, flush=True)
@@ -56,6 +57,8 @@ def main():
                     out[md][reg][mk], weeks[md][reg][mk] = v["daily"], v["weeks"]
                     if v["odds"]:
                         odds[md][reg][mk] = v["odds"]
+                    if v["members"]:
+                        members[md][reg][mk] = v["members"]
     if not any(out["load"].values()):
         raise SystemExit("no model data at all: " + "; ".join(errs[:3]))  # fail loudly rather than save an empty snapshot
     C.JOB["deadline"] = t0 + JOB_MINUTES * 60
@@ -90,6 +93,7 @@ def main():
         return f"{MP.build(start, now)} {MP.build_extra(start)}" if MP.due(now) else "not due"
 
     steps = [("odds", lambda: PRE.write_odds(odds, start, now), False), ("weeks", lambda: PRE.write_weeks(weeks, start, now), False),
+             ("spread", lambda: PRE.write_spread(members, start, now), False),
              ("observed + scorecard", obs_and_score, True), ("extras", lambda: PRE.build_extras(start, now), True), ("maps", maps, True)]
     status = {}
     for step, fn, downloads in steps:

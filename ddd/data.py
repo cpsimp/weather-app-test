@@ -3,7 +3,7 @@ import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, streamlit as st
 import json
-from . import core as C, runs as R, trader as TR, pre as PRE, score as SC, analog as AN, hist as HI, maps as MP
+from . import core as C, runs as R, trader as TR, pre as PRE, score as SC, analog as AN, hist as HI, maps as MP, load as LD, spread as SP
 
 REGS = list(C.REG)
 
@@ -40,7 +40,7 @@ def _pre(rel, fresh=True, max_h=14):
 def pre_status():
     """(name, present, fresh, run-iso) for the Status page."""
     out = []
-    for rel in ("pre/odds.json", "pre/weeks.json", "pre/extras.json", "obs.json", "score.json", "maps/grid.json", "maps/ens.json", "maps/z500.json", "maps/norm.json"):
+    for rel in ("pre/odds.json", "pre/weeks.json", "pre/spread.json", "pre/extras.json", "obs.json", "score.json", "maps/grid.json", "maps/ens.json", "maps/z500.json", "maps/norm.json"):
         raw, fr = _pre(rel, fresh=False), _pre(rel)
         out.append((rel, raw is not None, fr is not None, (raw or {}).get("run") or (raw or {}).get("T")))
     return out
@@ -207,6 +207,20 @@ def ens_members(reg, mks, mode, start_iso):
     return out
 
 
+def spread_saved(mode):
+    """True when the snapshot job's ensemble spread is current for every region."""
+    p = _pre("pre/spread.json")
+    return bool(p) and all(r in p["data"].get(mode, {}) for r in REGS)
+
+
+def spread(reg, mode, scan=False):
+    """Weekly P10 / P90, tail shares and the fan chart (see spread.build): saved by the snapshot job, else from live members. scan: only the two-model scan is needed."""
+    p = _pre("pre/spread.json")
+    if p and reg in p["data"].get(mode, {}):
+        return SP.from_json(p["data"][mode][reg])
+    return SP.build(ens_members(reg, SP.SCAN_MODELS if scan else SP.MODELS, mode, today().isoformat()))
+
+
 @st.cache_data(ttl=3600, show_spinner="Loading daily highs and lows…")
 def extremes(reg, mode, start_iso):
     out = {}
@@ -290,6 +304,25 @@ def hist_status():
 def desk(mode, col, hours):
     T = today()
     return TR.desk(REGS, store_all(mode), mode, T, col, hours, lambda r: norm(r, mode))
+
+
+def load_fit():
+    return _pre("load_fit.json", fresh=False)
+
+
+def load_outlook(reg, mode, bl, hours=0):
+    """GW outlook for a blend (see load.outlook); hours > 0 adds the change vs the run that much earlier. None where there is no load fit."""
+    fit = load_fit()
+    if not LD.has(fit, reg, mode):
+        return None
+    Ti, yday = today().isoformat(), (today() - dt.timedelta(days=1)).isoformat()
+    h = hist_dd(reg, mode)
+    before = tuple(h.loc[yday, ["hdd", "cdd"]]) if h is not None and yday in h.index and h.loc[yday].notna().all() else None
+    lc = lp = None
+    if hours:
+        cr, pr, _ = R.pair(reg, hours, store_all(mode).get(reg, {}), mode=mode)
+        lc, lp = C.like_for_like(cr, pr, Ti)
+    return LD.outlook(fit, reg, mode, bl[bl.index >= Ti], norm(reg, mode), before, lc, lp)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)

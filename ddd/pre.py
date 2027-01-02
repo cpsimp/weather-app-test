@@ -2,13 +2,14 @@
 
 data/pre/odds.json    ensemble member totals per period (for the odds tables)
 data/pre/weeks.json   weekly totals, P10 / P90 and tail odds per model (for the Models page)
+data/pre/spread.json  ensemble spread per region (for the Summary page)
 data/pre/extras.json  daily lows/highs, gas basins, events + alerts, indices, wind & solar
 data/obs.json         observed daily mean temperature per city (shared by the scorecard and the storage-week tables)
 """
 from __future__ import annotations
 import json, datetime as dt
 import numpy as np, pandas as pd
-from . import core as C, trader as TR
+from . import core as C, trader as TR, spread as SP
 
 PERIODS = {"Days 1-7": (0, 7), "Days 8-14": (7, 14), "Days 1-14": (0, 14), "Days 15-21": (14, 21), "Days 22-28": (21, 28), "Days 1-28": (0, 28)}
 ODDS_MODELS = ("ecens", "aifs", "gefs", "geps")
@@ -63,6 +64,12 @@ def write_odds(odds, T, now):
 def write_weeks(weeks, T, now):
     """weeks: {mode: {reg: {mk: weekly stats}}} as returned by core.stats, for the Models page."""
     (_dir() / "weeks.json").write_text(json.dumps(clean(dict(T=T.isoformat(), run=now.isoformat(), data=weeks))))
+
+
+def write_spread(members, T, now):
+    """members: {mode: {reg: {mk: (days, (Tw, H, Cd))}}}. Saves the results for the Summary page, not the members."""
+    data = {md: {reg: SP.build(E) for reg, E in regs.items() if E} for md, regs in members.items()}
+    (_dir() / "spread.json").write_text(json.dumps(clean(dict(T=T.isoformat(), run=now.isoformat(), data=data)), separators=(",", ":")))
 
 
 def pooled_from(models, lab, col):

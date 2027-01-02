@@ -32,8 +32,39 @@ def test_job_then_pages(web):
         assert not at.error, (name, [e.value for e in at.error])
         quiet = [c.value for c in at.caption if "unavailable:" in c.value.lower() or "unavailable right now" in c.value.lower()]
         assert not quiet, (name, quiet)  # pages turn exceptions into small captions
-        if name not in ("summary.py", "forecast.py"):  # these two are live by design
+        if name != "forecast.py":  # live by design
             assert not web.calls, (name, web.calls[0][0])
+
+
+def test_saved_spread_matches_the_live_calculation(web):
+    import numpy as np, snapshot
+    from ddd import data as D, pre as PRE, spread as SP
+    snapshot.main()
+    C.JOB["deadline"] = None
+    saved = D.spread("ERCOT", "pop")
+    live = SP.from_json(json.loads(json.dumps(PRE.clean(SP.build(D.ens_members("ERCOT", SP.MODELS, "pop", C.today_est().isoformat()))))))
+    assert D.spread_saved("pop") and set(saved["weeks"]) >= {1, 2, 3, 4, 5} and saved["fan"] and set(saved["scan"]) == {1, 2}
+
+    def same(a, b):
+        if isinstance(a, dict):
+            return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        if isinstance(a, list):
+            return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return np.isclose(a, b, atol=.01) if isinstance(a, float) else a == b
+    assert same(saved, live)
+
+
+def test_load_forecast_is_on_the_pages(web):
+    import snapshot
+    snapshot.main()
+    C.JOB["deadline"] = None
+    for reg, shown in (("PJM RTO", True), ("ERCOT", True), ("ConUS Gas", False)):
+        at = open_page("today.py", reg=reg)
+        vals = {m.label: m.value for m in at.metric}
+        assert ("Avg load, next 7d" in vals) == shown, (reg, vals)
+        assert not shown or vals["Highest hour, next 7d"].endswith("GW")
+    at = open_page("models.py", reg="PJM RTO")
+    assert any("Fitted to real load" in c.value for c in at.caption)
 
 
 def test_timeouts_do_not_freeze_the_rest(web):

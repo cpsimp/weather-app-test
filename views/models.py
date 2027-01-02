@@ -1,6 +1,6 @@
 import datetime as dt
 import numpy as np, pandas as pd, plotly.graph_objects as go, streamlit as st
-from ddd import core as C, runs as R, ui, data as D
+from ddd import core as C, runs as R, ui, data as D, load as LD
 
 START = C.today_est()
 regs = list(C.REG)
@@ -94,16 +94,19 @@ if msec == "Models":
         return out
     st.dataframe(gdf.style.apply(paint, subset=wc).format("{:.1f}", subset=wc + (["Δ run Wk1-5"] if "Δ run Wk1-5" in gdf else []), na_rep="–"), hide_index=True, width="stretch")
 
-    with st.expander("Load impact (set your own sensitivities)"):
-        c1, c2 = st.columns(2)
-        gh = c1.number_input("GW per HDD (Bcf/d for ConUS Gas)", 0.0, step=0.1, key=f"gh_{reg}")
-        gc = c2.number_input("GW per CDD", 0.0, step=0.1, key=f"gc_{reg}")
-        g = gh if hdd else gc
+    fit = D.load_fit()
+    auto = LD.has(fit, reg, mode)
+    with st.expander("Load impact" if auto else "Load impact (set your own sensitivity)"):
+        per = LD.per_degree(fit, reg, mode, cd.iloc[:14], m)
+        unit = "Bcf/d" if reg == "ConUS Gas" else "GW"
+        if per is not None:
+            st.caption(f"Fitted to real load: in the next 14 days' weather, one more {M} on every day adds about **{per:.2f} GW** to average load. It changes with the weather, so leave the box at 0 to use it, or type your own.")
+        g = st.number_input(f"Your own {unit} per {M}", 0.0, step=0.1, key=f"g{m[0]}_{reg}") or per
         r12, r15 = tot("Δ run", [1, 2]), tot("Δ run", [1, 2, 3, 4, 5])
         if g and not pd.isna(r12):
-            st.metric("Avg daily load change vs prior run", f"{r12 / 14 * g:+.2f} (Wk 1-2)", f"{r15 / 35 * g:+.2f} (Wk 1-5)" if not pd.isna(r15) else None, delta_color="off")
+            st.metric(f"Avg daily load change vs prior run ({unit})", f"{r12 / 14 * g:+.2f} (Wk 1-2)", f"{r15 / 35 * g:+.2f} (Wk 1-5)" if not pd.isna(r15) else None, delta_color="off")
         else:
-            st.caption("Enter GW per degree-day and pick a comparison.")
+            st.caption(f"Pick a comparison above{'' if g else f' and enter {unit} per {M}'} to see the change in load.")
 
 
 # ---------------- events

@@ -1,6 +1,6 @@
 import datetime as dt
 import numpy as np, pandas as pd, streamlit as st
-from ddd import core as C, runs as R, ui, data as D
+from ddd import core as C, runs as R, ui, data as D, spread as SP
 
 st.markdown("""<style>
 @media print{
@@ -84,90 +84,6 @@ for k, df in tabs.items():
 
 
 # ---------------- ensemble spread, P10/P90 and outlier members ----------------
-ENSM = ["ecens", "aifs", "gefs", "geps"]
-SEAS_M = "ec46"
-
-
-def get_ens(reg, mks, md=None):
-    return D.ens_members(reg, tuple(mks), md or mode, T.isoformat())
-
-
-def wpct(v, w, q):
-    o = np.argsort(v)
-    v, w = np.asarray(v)[o], np.asarray(w)[o]
-    cw = (np.cumsum(w) - w / 2) / w.sum()
-    return float(np.interp(q / 100, cw, v))
-
-
-def week_members(mem, a, b):
-    Tw, H, Cd = mem
-    sub = Tw[:, a:b]
-    if sub.shape[1] < b - a:
-        return None
-    keep = ~np.isnan(sub).any(1)
-    if keep.sum() < 5:
-        return None
-    return dict(H=H[keep, a:b].sum(1), C=Cd[keep, a:b].sum(1), Tm=sub[keep].mean(1))
-
-
-def analyse(E, nweeks=5):
-    """Per week: pooled (each model equal weight) P10/mean/P90 plus per-model outlier shares."""
-    res = {}
-    for w in range(1, nweeks + 1):
-        a, b = (w - 1) * 7, w * 7
-        parts = {mk: week_members(m, a, b) for mk, (t, m) in E.items()}
-        parts = {k: v for k, v in parts.items() if v}
-        if not parts:
-            continue
-        dates = list(max((E[k][0] for k in parts), key=len)[a:b])
-        wt = np.concatenate([np.full(len(v["Tm"]), 1 / len(v["Tm"])) for v in parts.values()])
-        cat = lambda f: np.concatenate([v[f] for v in parts.values()])
-        Tm, Hh, Cc = cat("Tm"), cat("H"), cat("C")
-        r = dict(dates=dates, models=list(parts), Tm_p10=wpct(Tm, wt, 10), Tm_p90=wpct(Tm, wt, 90), Tm_mean=float(np.average(Tm, weights=wt)),
-                 H_mean=float(np.average(Hh, weights=wt)), H10=wpct(Hh, wt, 10), H90=wpct(Hh, wt, 90),
-                 C_mean=float(np.average(Cc, weights=wt)), C10=wpct(Cc, wt, 10), C90=wpct(Cc, wt, 90), per={})
-        for mk, v in parts.items():
-            n = len(v["Tm"])
-            r["per"][mk] = dict(n=n, cold=float((v["Tm"] <= r["Tm_p10"]).mean() * 100), warm=float((v["Tm"] >= r["Tm_p90"]).mean() * 100),
-                                coldest=float(v["Tm"].min() - v["Tm"].mean()), warmest=float(v["Tm"].max() - v["Tm"].mean()),
-                                mean=float(v["Tm"].mean()), sd=float(v["Tm"].std()), H=float(v["H"].mean()), C=float(v["C"].mean()),
-                                H10=float(np.percentile(v["H"], 10)), H90=float(np.percentile(v["H"], 90)),
-                                C10=float(np.percentile(v["C"], 10)), C90=float(np.percentile(v["C"], 90)))
-        res[w] = r
-    return res
-
-
-def flags(res, reg):
-    out = []
-    for w, r in res.items():
-        for mk, p in r["per"].items():
-            lab = C.MODELS[mk][0]
-            if p["n"] < 10:
-                continue
-            if p["cold"] >= 20:
-                out.append((p["cold"], "cold", f"**Wk{w} {lab}**: {p['cold']:.0f}% of members are in the cold tail (10% expected); coldest member {p['coldest']:+.1f}°F vs its own mean. "
-                            f"Cold tail is fat, so later runs could trend colder."))
-            if p["warm"] >= 20:
-                out.append((p["warm"], "warm", f"**Wk{w} {lab}**: {p['warm']:.0f}% of members are in the warm tail (10% expected); warmest member {p['warmest']:+.1f}°F vs its own mean. "
-                            f"Warm tail is fat, so later runs could trend warmer."))
-        # lone extreme members
-        for mk, p in r["per"].items():
-            if p["n"] >= 10 and p["sd"] > 0:
-                if -p["coldest"] / p["sd"] >= 3.2 and -p["coldest"] >= 6 and p["cold"] < 20:
-                    out.append((p["cold"] + 5, "cold", f"**Wk{w} {C.MODELS[mk][0]}**: one cold outlier member, {p['coldest']:+.1f}°F vs mean ({-p['coldest'] / p['sd']:.1f}σ)."))
-                if p["warmest"] / p["sd"] >= 3.2 and p["warmest"] >= 6 and p["warm"] < 20:
-                    out.append((p["warm"] + 5, "warm", f"**Wk{w} {C.MODELS[mk][0]}**: one warm outlier member, {p['warmest']:+.1f}°F vs mean ({p['warmest'] / p['sd']:.1f}σ)."))
-        # model disagreement
-        means = {mk: p["mean"] for mk, p in r["per"].items() if p["n"] >= 10}
-        if len(means) >= 2:
-            lo, hi = min(means, key=means.get), max(means, key=means.get)
-            if means[hi] - means[lo] >= 3:
-                out.append((means[hi] - means[lo], "split", f"**Wk{w} model split**: {C.MODELS[hi][0]} is {means[hi] - means[lo]:.1f}°F warmer than {C.MODELS[lo][0]} on the weekly mean; "
-                            f"the next runs will likely close the gap toward one side."))
-    out.sort(key=lambda x: -x[0])
-    return out
-
-
 st.divider()
 st.header("Ensemble spread & outlier risk")
 cs1, cs2 = st.columns([3, 1])
@@ -177,13 +93,13 @@ with cs2:
     mtr = ui.metric(key="w_met2")
 mc = mtr[0]  # "H" or "C"
 with st.spinner("Loading ensemble members…"):
-    E = get_ens(reg, ENSM + [SEAS_M])
-if not E:
+    SD = D.spread(reg, mode)
+if not SD["weeks"]:
     st.warning("Ensemble data isn't reachable right now (Open-Meteo may be rate limiting). Try again in a minute.")
     res, flg = {}, []
 else:
-    res = analyse(E)
-    flg = flags(res, reg)
+    res = SD["weeks"]
+    flg = SP.flags(res, reg)
 nm_r = norm(reg, mode)
 
 wrows = []
@@ -203,39 +119,21 @@ if len(wdf):
 
 # fan chart: daily degree days, outlier members
 import plotly.graph_objects as go
-dm = {}
-for mk in ENSM:
-    if mk in E:
-        t, m = E[mk]
-        if m[0].shape[1] >= 15:
-            dm[mk] = (t[:15], tuple(x[:, :15] for x in m))
-if dm:
-    t15 = next(iter(dm.values()))[0]
-    series, wts, tags = [], [], []
-    for mk, (t, m) in dm.items():
-        dd = m[1] if mc == "H" else m[2]
-        ok = ~np.isnan(dd).any(1)
-        dd = dd[ok]
-        series.append(dd)
-        wts.append(np.full(len(dd), 1 / max(len(dd), 1)))
-        tags += [(mk, int(i)) for i in np.where(ok)[0]]
-    Z, Wt = np.vstack(series), np.concatenate(wts)
+if SD["fan"]:
+    t15, f = SD["fan"]["t"], SD["fan"][mc]
+    p10, p90, mean = f["p10"], f["p90"], f["mean"]
     xs = pd.to_datetime(t15)
-    p10 = [wpct(Z[:, j], Wt, 10) for j in range(15)]
-    p90 = [wpct(Z[:, j], Wt, 90) for j in range(15)]
-    mean = [float(np.average(Z[:, j], weights=Wt)) for j in range(15)]
     fig = go.Figure()
     fig.add_scatter(x=xs, y=p90, line=dict(width=0), showlegend=False, hoverinfo="skip")
     fig.add_scatter(x=xs, y=p10, line=dict(width=0), fill="tonexty", fillcolor="rgba(148,163,184,.25)", name="P10-P90")
-    tot = Z.sum(1)
     hi_c = "#38bdf8" if mc == "H" else "#ef4444"
     lo_c = "#fb923c" if mc == "H" else "#38bdf8"
-    for rank, i in enumerate(np.argsort(-tot)[:3]):
-        fig.add_scatter(x=xs, y=Z[i], mode="lines", line=dict(color=hi_c, width=1.3, dash="dot"), name=f"{'Coldest' if mc == 'H' else 'Hottest'} members" if rank == 0 else None,
-                        showlegend=rank == 0, legendgroup="hi", hovertemplate=f"{C.MODELS[tags[i][0]][0]} #{tags[i][1]}<br>%{{x|%b %d}}: %{{y:.0f}}<extra></extra>")
-    for rank, i in enumerate(np.argsort(tot)[:3]):
-        fig.add_scatter(x=xs, y=Z[i], mode="lines", line=dict(color=lo_c, width=1.3, dash="dot"), name=f"{'Warmest' if mc == 'H' else 'Coolest'} members" if rank == 0 else None,
-                        showlegend=rank == 0, legendgroup="lo", hovertemplate=f"{C.MODELS[tags[i][0]][0]} #{tags[i][1]}<br>%{{x|%b %d}}: %{{y:.0f}}<extra></extra>")
+    for rank, (tag, z) in enumerate(f["hi"]):
+        fig.add_scatter(x=xs, y=z, mode="lines", line=dict(color=hi_c, width=1.3, dash="dot"), name=f"{'Coldest' if mc == 'H' else 'Hottest'} members" if rank == 0 else None,
+                        showlegend=rank == 0, legendgroup="hi", hovertemplate=f"{tag}<br>%{{x|%b %d}}: %{{y:.0f}}<extra></extra>")
+    for rank, (tag, z) in enumerate(f["lo"]):
+        fig.add_scatter(x=xs, y=z, mode="lines", line=dict(color=lo_c, width=1.3, dash="dot"), name=f"{'Warmest' if mc == 'H' else 'Coolest'} members" if rank == 0 else None,
+                        showlegend=rank == 0, legendgroup="lo", hovertemplate=f"{tag}<br>%{{x|%b %d}}: %{{y:.0f}}<extra></extra>")
     fig.add_scatter(x=xs, y=mean, name="Ensemble mean", line=dict(color="white", width=3))
     if nm_r:
         fig.add_scatter(x=xs, y=[nm_r.get(d[5:], [np.nan] * 4)[(0 if mc == "H" else 1) + 2 * NW] for d in t15], name=f"{nrm} normal", line=dict(color="#facc15", dash="dash"))
@@ -266,16 +164,16 @@ if res:
 
 # all-region P10/P90 scan
 st.subheader("All regions: P10 / P90 (GEFS + EC ENS)")
-scan_on = st.toggle("Run all-region scan (about 14 data calls, cached for an hour)", value=True)
+saved = D.spread_saved(mode)
+scan_on = saved or st.toggle("Run all-region scan (about 14 data calls, cached for an hour)", value=True)
 scan = pd.DataFrame()
 if scan_on:
     rows = []
     with st.spinner("Scanning regions…"):
         for r_ in regs:
-            Er = get_ens(r_, ["ecens", "gefs"])
-            if not Er:
+            rr = D.spread(r_, mode, scan=True)["scan"]
+            if not rr:
                 continue
-            rr = analyse(Er, 2)
             nmr = norm(r_, mode)
             row = {"Region": r_}
             for w in (1, 2):
@@ -286,7 +184,7 @@ if scan_on:
                     row[f"Wk{w} {k} P10"] = rr[w][kk + "10"]
                     row[f"Wk{w} {k} mean"] = rr[w][kk + "_mean"]
                     row[f"Wk{w} {k} P90"] = rr[w][kk + "90"]
-            fl = flags(rr, r_)
+            fl = SP.flags(rr, r_)
             row["Skew flag"] = ("cold" if any(f[1] == "cold" for f in fl) else "") + (" warm" if any(f[1] == "warm" for f in fl) else "")
             rows.append(row)
     scan = pd.DataFrame(rows)
