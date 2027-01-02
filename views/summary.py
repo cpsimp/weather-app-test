@@ -115,7 +115,7 @@ if len(wdf):
     st.dataframe(wdf.style.format({c: "{:.0f}" for c in ["P10", "Mean", "P90", f"Normal ({nrm})"]} | {c: "{:+.0f}" for c in [f"Mean vs {nrm}", "P10 vs normal", "P90 vs normal"]}, na_rep="n/a"),
                  hide_index=True, width="stretch")
     st.caption("Members from every available ensemble pooled with each model weighted equally. P10 and P90 are the 10th and 90th percentile of weekly degree-day totals "
-               "(90% of members fall between them for a typical week).")
+               "(80% of members fall between them).")
 
 # fan chart: daily degree days, outlier members
 import plotly.graph_objects as go
