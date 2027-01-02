@@ -1,6 +1,5 @@
 import datetime as dt
 import pandas as pd, plotly.graph_objects as go, streamlit as st
-import streamlit.components.v1 as components
 from ddd import core as C, ui
 
 st.title("🌤️ Forecast")
@@ -50,7 +49,7 @@ with t_now:
         fig.add_scatter(x=h["time"][:n], y=h["wind_gusts_10m"][:n], name="Gusts mph", line=dict(color="#a3e635", width=1.5, dash="dot"))
         fig.update_layout(height=330, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.2),
                           yaxis2=dict(overlaying="y", side="right", range=[0, 100], showgrid=False, title="%"))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
         st.subheader("16-day outlook")
         cards = ""
@@ -72,7 +71,7 @@ with t_now:
         df = pd.DataFrame({"Date": d["time"], "High °F": d["temperature_2m_max"], "Low °F": d["temperature_2m_min"], "Precip in": d["precipitation_sum"],
                            "Snow in": d["snowfall_sum"], "Precip %": d["precipitation_probability_max"], "Max gust mph": d["wind_gusts_10m_max"]})
         with st.expander("Daily table / download"):
-            st.dataframe(df, hide_index=True, use_container_width=True)
+            st.dataframe(df, hide_index=True, width="stretch")
             st.download_button("Download CSV", df.to_csv(index=False), file_name=f"{city.replace(' ', '_')}_forecast.csv", mime="text/csv")
     except Exception as e:
         st.error(f"Forecast unavailable: {e}")
@@ -82,5 +81,5 @@ with t_map:
     pr = st.segmented_control("Model", ["ecmwf", "gfs"], default="ecmwf", key="pr", label_visibility="collapsed") or "ecmwf"
     src = (f"https://embed.windy.com/embed2.html?lat={lat}&lon={lon}&detailLat={lat}&detailLon={lon}&width=650&height=520&zoom=6&level=surface"
            f"&overlay={ov}&product={pr}&menu=&message=true&marker=true&calendar=now&type=map&location=coordinates&metricWind=mph&metricTemp=%C2%B0F")
-    components.iframe(src, height=540)
+    st.iframe(src, height=540)
     st.caption("Interactive map from Windy.com. Use the play bar inside the map to step through forecast hours.")

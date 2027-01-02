@@ -22,7 +22,7 @@ LON0, LON1, LAT0, LAT1 = -125.0, -66.0, 24.0, 50.0
 MODELS = {"ecmwf": "ecmwf_ifs025", "gfs": "gfs_seamless"}
 DAILY = {"tmean": "temperature_2m_mean", "tmin": "temperature_2m_min", "precip": "precipitation_sum", "snow": "snowfall_sum", "gust": "wind_gusts_10m_max"}
 ROUND = {"tmean": 1, "tmin": 1, "precip": 2, "snow": 2, "gust": 0}
-MAPS_RUN_HOURS = (8,)  # UTC hours of the snapshot runs that rebuild the maps (after the 00z / 12z model suites)
+MAPS_EVERY_H = 20  # rebuild when the grid is older than this: once a day, and a late or failed run is made up by the next one
 
 
 def _dir():
@@ -110,6 +110,8 @@ def _get(url, params, tries=3):
     for _ in range(tries):
         try:
             return C.get(url, params, tries=1)
+        except C.QuotaError:
+            raise
         except Exception as e:
             err = e
             if "daily" in str(e).lower():
@@ -205,9 +207,12 @@ def fetch_states(log=print):
 
 
 def due(now):
-    """Rebuild only on the 08Z and 20Z runs, or when no file exists yet (manual runs)."""
-    f = C.DATA / "maps" / "grid.json"
-    return (not f.exists()) or now.hour in MAPS_RUN_HOURS
+    """Rebuild about once a day, or when a file is missing or unreadable."""
+    try:
+        run = json.loads((C.DATA / "maps" / "grid.json").read_text())["run"]
+        return now - dt.datetime.fromisoformat(run) >= dt.timedelta(hours=MAPS_EVERY_H)
+    except Exception:
+        return True
 
 
 def build(T, now, log=print):

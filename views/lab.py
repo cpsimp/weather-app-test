@@ -17,21 +17,7 @@ cur = snaps[-1]
 st.caption(f"Latest snapshot {cur[:10]} {cur[11:13]}:{cur[13:]}Z · {len(snaps)} snapshots stored")
 
 
-@st.cache_data(ttl=600)
-def mods(n, r, mode):
-    s = C.load_snap(n)
-    mm = C.snap_models(s, r, mode)
-    return mm, C.blend_daily(mm, s["start"])
-
-
-@st.cache_data(ttl=86400)
-def norm(r, mode):
-    return C.fetch_norm(r, mode=mode)
-
-
-@st.cache_data(ttl=3600)
-def ev(r):
-    return C.fetch_events(r)
+mods, norm, ev = D.snap_models, D.norm, D.events
 
 
 def nvals(nm, idx, which=0):
@@ -70,12 +56,12 @@ if lsec == "Horizons":
     g.loc["Spread (max-min)"] = sp.loc["max"] - sp.loc["min"]
     g.loc["Models reporting"] = g.drop(index=["Blend", "Spread (max-min)"]).notna().sum()
     st.subheader(f"{reg}: average {m} per day by horizon")
-    st.dataframe(g.style.format("{:.1f}", na_rep="·"), use_container_width=True)
+    st.dataframe(g.style.format("{:.1f}", na_rep="·"), width="stretch")
     fig = go.Figure()
     for name in [i for i in g.index if i not in ("Spread (max-min)", "Models reporting")]:
         fig.add_bar(x=[h[0] for h in H], y=g.loc[name].values, name=name, marker_line_width=2 if name == "Blend" else 0)
     fig.update_layout(barmode="group", height=320, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25))
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     st.caption("A wide spread in a horizon means the models disagree there; the blend is least reliable. Short = ENS/AIFS/GEFS/GEPS/ICON/UKMO, long = EC 46d only.")
 
 # ---- forecast evolution across model runs
@@ -86,12 +72,8 @@ if lsec == "Evolution":
     lb = st.segmented_control("Run history", ["7d", "14d", "30d", "60d", "All"], default="30d", key="lb") or "30d"
     lim = {"7d": 32, "14d": 60, "30d": 124, "60d": 244, "All": 1500}[lb]
 
-    @st.cache_data(ttl=900, show_spinner="Loading run history…")
-    def hist(r, n, md):
-        return R.run_store(r, n, md)
-
     fig, any_ = go.Figure(), False
-    for mk, rn in hist(reg, lim, mode).items():
+    for mk, rn in D.history(reg, lim, mode).items():
         pts = [(init, d.loc[target, col].sum()) for init, (d, _) in rn.items() if all(t in d.index for t in target)]
         if pts:
             any_ = True
@@ -101,7 +83,7 @@ if lsec == "Evolution":
     fig.update_layout(height=380, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25), yaxis_title=f"{m} (week total)", xaxis_title="Model run (UTC init time)", hovermode="x unified")
     fig.update_xaxes(tickformat="%b %d\n%HZ", rangeslider=dict(visible=True, thickness=.06))
     if any_:
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     else:
         st.info("No saved runs cover that whole week yet.")
     st.caption("Each point is one distinct model run (by initialisation time) and its forecast for the same target dates. Unchanged data isn't counted as a new run.")
@@ -126,7 +108,7 @@ if lsec == "Anomaly map":
                                    hovertemplate="%{y} %{x|%a %b %d}<br>%{z:+.1f} DD/day<extra></extra>"))
         fig.update_layout(height=360, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0))
         fig.update_xaxes(tickformat="%b %d", dtick=3 * 86400000, tickangle=-45, showgrid=False)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         st.caption(f"Daily {m} minus the {which} normal for the next 35 days. " + ("Blue = colder than normal." if hdd else "Red = hotter than normal."))
     if miss:
         st.caption("Normals not saved yet for: " + ", ".join(miss))
@@ -136,12 +118,8 @@ if lsec == "Season":
     y0 = T.year if T.month >= 10 else T.year - 1
     s0 = dt.date(y0, 10, 1) if hdd else (dt.date(T.year, 5, 1) if T.month >= 5 else dt.date(T.year - 1, 5, 1))
 
-    @st.cache_data(ttl=10800, show_spinner="Loading season-to-date weather…")
-    def actual(r, s_iso, md):
-        return C.actual_dd(r, s_iso, md, T)
-
     try:
-        dd = actual(reg, s0.isoformat(), mode)[col]
+        dd = D.season(reg, s0.isoformat(), mode)[col]
         fcs = bd[col][bd.index >= T.isoformat()]
         allx = list(dd.index) + list(fcs.index)
         cum_a = dd.cumsum()
@@ -154,7 +132,7 @@ if lsec == "Season":
                 nc = np.nan_to_num(nvals(nm, allx, i)).cumsum()
                 fig.add_scatter(x=allx, y=nc, name=lb, line=dict(color=cl, dash="dot"))
         fig.update_layout(height=360, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25), yaxis_title=f"Cumulative {m}")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         if nm:
             n30 = np.nan_to_num(nvals(nm, allx, 0)).cumsum()
             k1 = st.columns(2)
@@ -184,28 +162,24 @@ if lsec == "Risk map":
                                    colorscale=[[0, "#10192b"], [.2, "#facc15"], [.5, "#f97316"], [1, "#ef4444"]], zmin=0, zmax=6, showscale=False))
         fig.update_layout(height=340, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0))
         fig.update_xaxes(tickformat="%b %d", dtick=2 * 86400000, tickangle=-45, showgrid=False)
-        st.plotly_chart(fig, use_container_width=True)
-        st.dataframe(pd.DataFrame(alerts), hide_index=True, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
+        st.dataframe(pd.DataFrame(alerts), hide_index=True, width="stretch")
         st.caption("Darker = more risk factors that day (snow, cold, heat, wind, heavy rain). Tap a cell for the details. Source: Open-Meteo 16-day + NWS.")
 
 # ---- brief (run vs run, same cycle 24h earlier)
 if lsec == "Brief":
-    @st.cache_data(ttl=600)
-    def allstore(md):
-        return R.run_store_multi(regs, mode=md)
-
-    store = allstore(mode)
+    store = D.store_all(mode)
     out, shifts = [], []
     for r in regs:
         cr, pr, _ = R.pair(r, 24, store.get(r, {}))
         if not cr:
             continue
         b = C.blend_daily({k: (v, {}) for k, v in cr.items()}, T.isoformat())
-        p = C.blend_daily({k: (v, {}) for k, v in pr.items()}, T.isoformat()) if pr else None
+        lc, lp = C.like_for_like(cr, pr, T.isoformat())
         d12, d35 = [x for x in b.index if T.isoformat() <= x][:14], [x for x in b.index if T.isoformat() <= x][14:35]
         n_ = norm(r, mode)
         a12, a35 = b.loc[d12, col].sum(), b.loc[d35, col].sum()
-        r12, r35 = R.rev_strict(b, p, d12, col), R.rev_strict(b, p, d35, col)
+        r12, r35 = R.rev_strict(lc, lp, d12, col), R.rev_strict(lc, lp, d35, col)
         an = a12 - np.nansum(nvals(n_, d12)) if n_ else None
         f = lambda v, s="{:+.1f}": "n/a" if v is None else s.format(v)
         out.append(f"{r:<10} Wk1-2 {a12:5.0f} ({f(r12)}) | Wk3-5 {a35:5.0f} ({f(r35)}) | vs30Y Wk1-2 {f(an, '{:+.0f}')}")

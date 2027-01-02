@@ -27,6 +27,11 @@ heating (HDD) or cooling (CDD) people will need.
 **The thin bar at the top of every page** shows data freshness: how long ago the last snapshot ran, and the start time of the latest run for each model
 (green = on time, amber = late, red = stale), plus any fetch errors. Check it before trusting a number. *Status* has the detail.
 
+**Links remember your selections.** The address bar follows your region, metric and weighting, so you can bookmark or send a view.
+
+**How "change vs run" is measured.** Only models and dates present in *both* runs are compared, so a model that is late or missing never looks like a forecast change.
+A model whose newest run is more than 48 hours behind the others is left out of these comparisons.
+
 **The 30-second workflow:** Today for what moved, Run vs Run to see which models drove it, Trader tools for the gas and power angles, Summary to print or share.
 
 **Three ideas to hold on to**
@@ -41,7 +46,8 @@ with tabs[1]:
     with st.expander("Today", expanded=True):
         st.markdown("""
 - **Alerts** from the snapshot job when a region's forecast shifts sharply between runs.
-- **Four headline cards:** PJM RTO and ConUS Gas next-14-day degree-days vs the 30-year normal, the biggest mover since the earlier run, and how many models agree for PJM RTO.
+- **Headline:** one sentence for the region you picked: how the next two weeks compare with normal and what changed since the earlier run. A ⚠️ line appears if a model is missing from the latest snapshot.
+- **Five cards:** next 7 days, days 8-14 and days 15-28 vs the 30-year normal, the change since the run 12 or 24 hours earlier, and how many models moved each way.
 - **Desk strip:** one row per region: next-14-day total, difference from the 30-year normal, change vs the run 12 or 24 hours earlier (same dates), how many models moved colder or milder (more than 3 degree-days counts as a move), and a plain-English read.
 - **Gas & power watch:** ConUS Gas storage weeks vs normal, peak gas production exposed to freeze-offs, and PJM wind with any "cold & calm" days. These pull live data, so they load a moment after the top of the page.
 """)
@@ -151,7 +157,7 @@ with tabs[2]:
     for k, v in LAB.items():
         rows.append({"Model": v[0], "Daily range": f"{v[1]} days", "What it is": desc[k][0], "Notes": desc[k][1]})
 
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.markdown("""
 **Short vs long range.** Days 1-7 have the most models and the most confidence. Days 8-15 are still useful but ensembles spread out.
 Past day 15 only GEFS, GEPS and EC 46d reach, so weeks 3-6 lean on fewer models and carry less certainty.
@@ -159,7 +165,7 @@ Past day 15 only GEFS, GEPS and EC 46d reach, so weeks 3-6 lean on fewer models 
 **The blend.** The "Blend" is a weighted average of the available models, with weights that change by lead week and are renormalised over whichever models cover that week:
 """)
     wt = pd.DataFrame({f"Wk{w}": {C.MODELS[m][0]: C.WT[w].get(m) for m in C.MODELS} for w in C.WT}).T
-    st.dataframe(wt.style.format("{:.0%}", na_rep="·"), use_container_width=True)
+    st.dataframe(wt.style.format("{:.0%}", na_rep="·"), width="stretch")
     st.markdown("""
 **Runs and cycles.** Models start fresh forecasts at fixed times (00Z/12Z for most; 00Z/06Z/12Z/18Z for GEFS and AIFS). Z means UTC; 00Z is 7 pm Eastern (8 pm in summer),
 12Z is 7 am. A new run appears in the app a few hours after its start time. The app saves a snapshot four times a day and compares like with like (12Z vs 12Z, or 00Z vs 12Z).

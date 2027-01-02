@@ -6,8 +6,8 @@ from . import core as C
 CSS = """<style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 html, body, [class*="css"], .stMarkdown, button {font-family:'Inter',system-ui,sans-serif}
-.block-container{padding:1.2rem 1rem 3rem;max-width:1200px}
-header[data-testid=stHeader]{background:transparent}
+.block-container{padding:3.9rem 1rem 3rem;max-width:1200px}
+header[data-testid=stHeader]{background:#070d19}
 h1{font-weight:700;letter-spacing:-.02em;font-size:1.7rem!important}
 h2,h3{font-weight:600;letter-spacing:-.01em}
 [data-testid=stMetric]{background:linear-gradient(145deg,#111c33,#0c1424);border:1px solid #1e2d4a;border-radius:14px;padding:12px 14px;box-shadow:0 2px 12px rgba(0,0,0,.3)}
@@ -26,6 +26,11 @@ button[data-baseweb=tab]{padding:8px 14px;border-radius:10px 10px 0 0;font-weigh
 .ddd-fresh{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px;font-size:.72rem;color:#8fa3bf}
 .ddd-chip{border:1px solid #1e2d4a;border-radius:999px;padding:2px 9px;background:#0c1424;white-space:nowrap}
 .ddd-chip.ok{border-color:#14532d;color:#86efac}.ddd-chip.warn{border-color:#92400e;color:#fcd34d}.ddd-chip.bad{border-color:#7f1d1d;color:#fca5a5}
+@media(max-width:640px){
+ [data-testid=stHorizontalBlock]:has([data-testid=stMetric]):not(:has([data-testid=stMarkdown])){gap:.6rem}
+ [data-testid=stHorizontalBlock]:has([data-testid=stMetric]):not(:has([data-testid=stMarkdown]))>[data-testid=stColumn]{flex:1 1 calc(50% - .6rem)!important;min-width:calc(50% - .6rem)!important}
+ [data-testid=stMetricValue]{font-size:1.5rem}
+}
 </style>"""
 
 
@@ -48,6 +53,14 @@ def init_state():
         ss["_met"] = m if m in ("HDD", "CDD") else _season_metric()
     if "_wm" not in ss:
         ss["_wm"] = qp.get("wm") if qp.get("wm") in C.MODES else "load"
+
+
+def sync_url():
+    """Keep the address bar in step with the selections, so a copied link or bookmark opens the same view."""
+    ss = st.session_state
+    want = {"reg": ss["_reg"], "met": ss["_met"].lower(), "wm": ss["_wm"]}
+    if {k: st.query_params.get(k) for k in want} != want:
+        st.query_params.update(want)
 
 
 def region():
@@ -131,4 +144,8 @@ def freshness():
         head += f'<span class="ddd-chip warn">{len(f["errors"])} fetch error(s) in last snapshot</span>'
     if f["legacy"]:
         head += '<span class="ddd-chip warn">history: old method</span>'
+    from . import data as D  # imported late: data.py imports streamlit caches that need the page set up first
+    lag = D.obs_age()
+    if lag is None or lag > 1:
+        head += f'<span class="ddd-chip bad" title="The scorecard, analogs and storage weeks depend on observed weather. See Status.">Observed weather {"missing" if lag is None else f"{lag} days behind"}</span>'
     st.markdown(f'<div class="ddd-fresh">{head}{"".join(chips)}</div>', unsafe_allow_html=True)

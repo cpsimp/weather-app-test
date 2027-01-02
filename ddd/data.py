@@ -40,7 +40,7 @@ def _pre(rel, fresh=True, max_h=14):
 def pre_status():
     """(name, present, fresh, run-iso) for the Status page."""
     out = []
-    for rel in ("pre/odds.json", "pre/extras.json", "obs.json", "score.json", "maps/grid.json", "maps/ens.json", "maps/z500.json", "maps/norm.json"):
+    for rel in ("pre/odds.json", "pre/weeks.json", "pre/extras.json", "obs.json", "score.json", "maps/grid.json", "maps/ens.json", "maps/z500.json", "maps/norm.json"):
         raw, fr = _pre(rel, fresh=False), _pre(rel)
         out.append((rel, raw is not None, fr is not None, (raw or {}).get("run") or (raw or {}).get("T")))
     return out
@@ -106,7 +106,7 @@ def indices():
     p = _pre("pre/extras.json")
     if p and p.get("idx"):
         ser = {k: pd.Series(v).sort_index() for k, v in p["idx"]["series"].items()}
-        return ser, (tuple(p["idx"]["oni"]) if p["idx"].get("oni") else None), []
+        return ser, HI.latest_oni(), []
     return _indices_live()
 
 
@@ -118,11 +118,36 @@ def _indices_live():
             out[k] = C.fetch_index(k)
         except Exception as e:
             errs.append(f"{k}: {str(e)[:60]}")
-    try:
-        oni = C.fetch_oni()
-    except Exception:
-        oni = None
-    return out, oni, errs
+    return out, HI.latest_oni(), errs
+
+
+def models(reg, start_iso):
+    """Same shape as live_models, from the files the snapshot job saved (instant). Live downloads only when those are missing or out of date."""
+    p, names = _pre("pre/weeks.json"), C.list_snaps()
+    if p and names:
+        sn = C.load_snap(names[-1])
+        res = {}
+        if sn["run"] == p["run"] and sn["start"] == start_iso:
+            for md in C.MODES:
+                daily = C.snap_models(sn, reg, md)
+                for mk, wk in p["data"][md].get(reg, {}).items():
+                    if mk in daily:
+                        res.setdefault(mk, {})[md] = (daily[mk][0], {int(w): v for w, v in wk.items()})
+        if res:
+            gone = [C.MODELS[mk][0] for mk in C.MODELS if mk not in res]
+            when = dt.datetime.fromisoformat(sn["run"]).astimezone(C.ZoneInfo(C.TZ))
+            return res, ([f"Missing from the latest snapshot for this region: {', '.join(gone)}"] if gone else []), f"{when:%H:%M ET}"
+    return live_models(reg, start_iso)
+
+
+def obs_age():
+    """Days the saved observations trail yesterday (0 = current), or None if there are none."""
+    o = _pre("obs.json", fresh=False)
+    return (today() - dt.timedelta(days=1) - dt.date.fromisoformat(o["through"])).days if o else None
+
+
+def job():
+    return _pre("job.json", fresh=False)
 
 
 @st.cache_data(ttl=10800, show_spinner="Loading models…")
@@ -150,6 +175,16 @@ def actual(reg, start_iso, mode):
         got = PRE.actual_from_obs(reg, start_iso, mode, today(), obs)
         if got is not None:
             return got
+    return _actual_live(reg, start_iso, mode)
+
+
+def season(reg, start_iso, mode):
+    """Observed degree-days for a long span: the saved history plus obs.json. Downloads only if those leave a gap."""
+    h = hist_dd(reg, mode)
+    if h is not None:
+        h = h[h.index >= start_iso]
+        if len(h) and h.notna().all().all():
+            return h
     return _actual_live(reg, start_iso, mode)
 
 
@@ -275,7 +310,7 @@ def wx_hist(reg, mode):
 
 
 def maps_data():
-    """Stored map grid (written by the 08Z / 20Z snapshot runs), or None. Not date-checked: the page shows its age."""
+    """Stored map grid (rebuilt once a day by the snapshot job), or None. Not date-checked: the page shows its age."""
     return _pre("maps/grid.json", fresh=False)
 
 

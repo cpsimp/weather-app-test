@@ -93,30 +93,33 @@ def exceed(vals, wts, thr):
 
 
 # ---------------------------------------------------------------- peak-load temperatures (daily lows / highs)
-def fetch_extremes_modes(reg, mk, start):
-    """One download -> (times, {mode: (mins[member, day], maxs[member, day])}) for both weightings."""
+def fetch_minmax(P, mk, start):
+    """Daily min and max per ensemble member: (times, mins[point, member, day], maxs[point, member, day])."""
     _, days, kind, mid = C.MODELS[mk]
     end = (start + dt.timedelta(days=days - 1)).isoformat()
     raw = C.get_multi(C.ENS, dict(temperature_unit="fahrenheit", timezone=C.TZ, daily="temperature_2m_min,temperature_2m_max",
-                                  start_date=start.isoformat(), end_date=end, models=mid), C.pts(reg))
+                                  start_date=start.isoformat(), end_date=end, models=mid), P)
     d0 = raw[0]["daily"]
     kmin = sorted(k for k in d0 if k.startswith("temperature_2m_min"))
     kmax = sorted(k for k in d0 if k.startswith("temperature_2m_max"))
     arr = lambda ks: np.array([[[np.nan if v is None else v for v in it["daily"][k]] for k in ks] for it in raw], float)  # city, member, day
-    mn, mx = arr(kmin), arr(kmax)
+    return list(d0["time"]), arr(kmin), arr(kmax)
 
+
+def weigh_minmax(reg, mn, mx):
+    """{mode: (mins[member, day], maxs[member, day])} from per-city arrays in C.cities(reg) order."""
     def avg(X, w):
         w = w[:, None, None]
         ok = ~np.isnan(X)
         with np.errstate(invalid="ignore", divide="ignore"):
             return (np.where(ok, X, 0) * w).sum(0) / np.where(ok, w, 0).sum(0)
-    return list(d0["time"]), {m: (avg(mn, C.wvec(reg, m)), avg(mx, C.wvec(reg, m))) for m in C.MODES}
+    return {m: (avg(mn, C.wvec(reg, m)), avg(mx, C.wvec(reg, m))) for m in C.MODES}
 
 
 def fetch_extremes(reg, mk, start, mode):
     """Weighted daily min and max temperature per ensemble member: (times, mins[member, day], maxs[member, day])."""
-    t, m = fetch_extremes_modes(reg, mk, start)
-    return (t, *m[mode])
+    t, mn, mx = fetch_minmax(C.pts(reg), mk, start)
+    return (t, *weigh_minmax(reg, mn, mx)[mode])
 
 
 def extremes_frame(parts, hot):
@@ -265,7 +268,6 @@ def cf_frame(parts, which):
 def desk(regs, store, mode, T, col, hours, norm_fn, thr=3.0):
     """One row per region from the saved runs: next-14-day total, vs normal, change vs run `hours` earlier, and model consensus."""
     rows = []
-    sign = 1 if col == "hdd" else 1  # + change always means MORE degree-days
     up_word, dn_word = ("colder", "milder") if col == "hdd" else ("hotter", "cooler")
     Ti = T.isoformat()
     for r in regs:
@@ -278,10 +280,10 @@ def desk(regs, store, mode, T, col, hours, norm_fn, thr=3.0):
         if len(d14) < 7:
             continue
         tot = float(bc.loc[d14, col].sum())
-        bp = C.blend_daily({k: (v, {}) for k, v in pr.items()}, Ti) if pr else None
-        rev = R.rev_strict(bc, bp, d14, col) if bp is not None else None
-        if rev is None and bp is not None and len(d14) >= 7:  # fall back to the first 7 days if the prior run is shorter
-            rev = R.rev_strict(bc, bp, d14[:7], col)
+        lc, lp = C.like_for_like(cr, pr, Ti)
+        rev = R.rev_strict(lc, lp, d14, col)
+        if rev is None:  # fall back to the first 7 days if the prior run is shorter
+            rev = R.rev_strict(lc, lp, d14[:7], col)
         nm = norm_fn(r)
         nv = None
         if nm:

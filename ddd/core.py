@@ -1,6 +1,6 @@
 """Shared data layer: Open-Meteo models, normals, NWS events, CPC indices, snapshots."""
 from __future__ import annotations
-import datetime as dt, io, json, os, time, warnings
+import datetime as dt, io, json, os, re, time, warnings
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd, requests
@@ -85,11 +85,26 @@ def today_est() -> dt.date:
     return dt.datetime.now(ZoneInfo(TZ)).date()
 
 
+class QuotaError(RuntimeError):
+    """Open-Meteo's hourly/daily quota is used up, or the job ran out of time: retrying now is pointless."""
+
+
+JOB = {"deadline": None}  # set by snapshot.py: wait out per-minute limits and slow answers instead of giving up quickly as a page must
+
+
+def _retry_wait(err, i):
+    if JOB["deadline"] is None:
+        return 1.5 * (i + 1) ** 2
+    return 62 if "minutely" in str(err).lower() else 10 * (i + 1)
+
+
 def get(url, params, tries=3):
     err = None
     for i in range(tries):
+        if JOB["deadline"] is not None and time.time() > JOB["deadline"]:
+            raise QuotaError("job time budget used up")
         try:
-            r = requests.get(url, params=params, headers=UA, timeout=30)
+            r = requests.get(url, params=params, headers=UA, timeout=30 if JOB["deadline"] is None else 60)
             j = r.json()
             f = j[0] if isinstance(j, list) and j else j
             if isinstance(f, dict) and f.get("error"):
@@ -98,7 +113,10 @@ def get(url, params, tries=3):
             return j
         except Exception as e:
             err = e
-            time.sleep(1.5 * (i + 1) ** 2)
+            if re.search(r"(daily|hourly) api request limit", str(e), re.I):
+                raise QuotaError(str(e)) from e
+            if i < tries - 1:
+                time.sleep(_retry_wait(e, i))
     raise err
 
 
@@ -183,10 +201,14 @@ def stats(times, Tw, H, Cd, maxd):
 
 
 def fetch_raw_members(reg, mk, start: dt.date):
+    return fetch_members_at(pts(reg), mk, start)
+
+
+def fetch_members_at(P, mk, start: dt.date):
+    """(times, array[point, member, day]) for any list of (lat, lon, name) points."""
     _, days, kind, mid = MODELS[mk]
     base = dict(temperature_unit="fahrenheit", timezone=TZ)
     end = (start + dt.timedelta(days=days - 1)).isoformat()
-    P = pts(reg)
     if kind == "seas":
         q = dict(base, daily="temperature_2m_max,temperature_2m_min")
         try:
@@ -199,6 +221,33 @@ def fetch_raw_members(reg, mk, start: dt.date):
     if not len(times) or not T.size:
         raise RuntimeError("no data returned")
     return times, T
+
+
+def fetch_city_members(mk, start: dt.date, n=4, passes=2, log=print):
+    """One download per city for a model, shared by every region: (times, {city: array[member, day]}, last error or None).
+    Groups of cities that fail are tried again at the end; cities that still fail are simply absent."""
+    todo = [list(CITIES)[i:i + n] for i in range(0, len(CITIES), n)]
+    times, got, err = None, {}, None
+    for _ in range(passes):
+        failed = []
+        for group in todo:
+            try:
+                t, A = fetch_members_at([(*CITIES[c], c) for c in group], mk, start)
+                if times is None:
+                    times, shape = list(t), A.shape[1:]
+                if list(t) != times or A.shape[1:] != shape:
+                    raise RuntimeError("cities returned different dates or members")
+                got.update(zip(group, A))
+            except QuotaError as e:
+                return times, got, e
+            except Exception as e:
+                err = e
+                failed.append(group)
+                log("retry later", mk, group, str(e)[:80], flush=True)
+        todo = failed
+        if not todo:
+            return times, got, None
+    return times, got, err
 
 
 def fetch_model_modes(reg, mk, start: dt.date):
@@ -242,6 +291,18 @@ def blend_daily(models, start):
         if sw:
             rows[ds] = (h / sw, c / sw)
     return pd.DataFrame.from_dict(rows, orient="index", columns=["hdd", "cdd"])
+
+
+def like_for_like(cur, prev, start):
+    """Blend two sets of runs over ONLY the models and dates both have: (current blend, prior blend).
+    Otherwise a model that is missing from one side, or covers one day less, shows up as a forecast change."""
+    a, b = {}, {}
+    for mk in cur:
+        if mk in prev:
+            ix = cur[mk].index.intersection(prev[mk].index)
+            if len(ix):
+                a[mk], b[mk] = (cur[mk].loc[ix], {}), (prev[mk].loc[ix], {})
+    return blend_daily(a, start), blend_daily(b, start)
 
 
 def rev(cur, prev, dates, col):
@@ -299,10 +360,14 @@ def fetch_norm(reg, fetch=False, mode="load"):
     return None
 
 
-def fetch_events(reg):
-    raw = get_multi(FCST, dict(daily="snowfall_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max", temperature_unit="fahrenheit",
-                         precipitation_unit="inch", wind_speed_unit="mph", timezone=TZ, forecast_days=16), pts(reg), n=5)
-    arr = raw
+def fetch_event_daily(P):
+    """16-day snow / rain / temperature / gust forecast, one dict per point."""
+    return get_multi(FCST, dict(daily="snowfall_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max", temperature_unit="fahrenheit",
+                         precipitation_unit="inch", wind_speed_unit="mph", timezone=TZ, forecast_days=16), P, n=5)
+
+
+def fetch_events(reg, arr=None):
+    arr = arr or fetch_event_daily(pts(reg))
     col = lambda k: np.array([[np.nan if v is None else v for v in it["daily"][k]] for it in arr], float)
     fx = pd.DataFrame({"date": arr[0]["daily"]["time"], "snow": col("snowfall_sum").max(0), "rain": col("precipitation_sum").max(0),
                        "hi": col("temperature_2m_max").max(0), "lo": col("temperature_2m_min").min(0), "gust": col("wind_gusts_10m_max").max(0)})
@@ -362,11 +427,6 @@ def fetch_index(name):
     return s[(s.index >= (t - dt.timedelta(days=25)).isoformat()) & (s.index <= (t + dt.timedelta(days=16)).isoformat())]
 
 
-def fetch_oni():
-    txt = requests.get("https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt", timeout=30).text.strip().split("\n")[-1].split()
-    return f"{txt[0]} {txt[1]}", float(txt[-1])
-
-
 # ---- snapshots (written by the GitHub Action, read by the app)
 # v2 snapshots (both weightings, degree-day weighted) live in data/snap2. Old ones (data/snapshots) are only used until the first v2 exists,
 # so history is never mixed across the two methods.
@@ -400,11 +460,10 @@ def snap_models(snap, reg, mode="load"):
 def rev_alerts(cur, prev, thr=ALERT_THR, mode="load"):
     out = []
     for reg in REG:
-        c = blend_daily(snap_models(cur, reg, mode), cur["start"])
-        p = blend_daily(snap_models(prev, reg, mode), prev["start"])
+        c, p = like_for_like({k: v[0] for k, v in snap_models(cur, reg, mode).items()}, {k: v[0] for k, v in snap_models(prev, reg, mode).items()}, cur["start"])
         if c.empty or p.empty:
             continue
-        dates = list(c.index[:14])
+        dates = [d for d in c.index if d >= cur["start"]][:14]
         for col in ("hdd", "cdd"):
             v = rev(c, p, dates, col)
             if v is not None and abs(v) >= thr:

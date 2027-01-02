@@ -1,6 +1,6 @@
 import datetime as dt
 import numpy as np, pandas as pd, plotly.graph_objects as go, streamlit as st
-from ddd import core as C, trader as TR, ui, data as D
+from ddd import core as C, trader as TR, pre as PRE, ui, data as D
 
 T = C.today_est()
 START = T
@@ -33,19 +33,20 @@ if sec == "Storage weeks":
         pf = TR.period_frame(per, bdl, act, nm, T, col)
         if len(pf):
             fm = {c: "{:.0f}" for c in ("Observed", "Forecast", "Total", "Normal 30Y", "Normal 10Y")} | {c: "{:+.0f}" for c in ("vs 30Y", "vs 10Y")}
-            st.dataframe(pf.style.format({k: v for k, v in fm.items() if k in pf.columns}, na_rep="–"), hide_index=True, use_container_width=True)
+            st.dataframe(pf.style.format({k: v for k, v in fm.items() if k in pf.columns}, na_rep="–"), hide_index=True, width="stretch")
             st.caption("Storage weeks run Saturday to Friday and the EIA report comes the following Thursday. Months are observed days so far plus the blended forecast; "
                        "'Days' shows how many days are covered (later periods may be partial because the models run out). vs-normal compares only the covered days.")
 
 # ---------------------------------------------------------------- exceedance odds
 if sec == "Odds":
     st.subheader(f"{reg}: odds of exceeding a number")
-    E = D.ens_members(reg, ("ecens", "aifs", "gefs", "geps"), mode, T.isoformat())
+    stored = D.odds_models(reg, mode)
+    E = None if stored else D.ens_members(reg, ("ecens", "aifs", "gefs", "geps"), mode, T.isoformat())
     spans = {"Days 1-7": (0, 7), "Days 8-14": (7, 14), "Days 1-14": (0, 14), "Days 15-21": (14, 21), "Days 22-28": (21, 28), "Days 1-28": (0, 28)}
     c1, c2 = st.columns(2)
     sp = c1.selectbox("Period", list(spans), index=2)
     a_, b_ = spans[sp]
-    vals, wts, used = TR.pooled(E, a_, b_, col) if E else (None, None, [])
+    vals, wts, used = PRE.pooled_from(stored, sp, col) if stored else TR.pooled(E, a_, b_, col) if E else (None, None, [])
     if vals is None:
         st.info("No ensemble covers that whole period (or data is unavailable right now).")
     else:
@@ -65,17 +66,17 @@ if sec == "Odds":
             if nv:
                 fg.add_vline(x=sum(nv), line_color="#facc15", line_dash="dot", annotation_text="30Y normal")
         fg.update_layout(height=260, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), xaxis_title=f"{M} total, {sp}", yaxis_title="share of members", bargap=.05)
-        st.plotly_chart(fg, use_container_width=True)
+        st.plotly_chart(fg, width="stretch")
         st.caption("Built from every ensemble member of " + ", ".join(C.MODELS[u][0] for u in used) + " covering the whole period, each model weighted equally. "
                    "Treat it as the models' own odds, not a calibrated probability.")
 
 # ---------------------------------------------------------------- peak-load temperatures
 if sec == "Peak temps":
     st.subheader(f"{reg}: daily lows and highs")
-    X = D.extremes(reg, mode, T.isoformat())
+    X = D.extreme_frames(reg, mode)
     if X:
         hot = not hdd
-        ef = TR.extremes_frame(X, hot)
+        ef = X["high" if hot else "low"]
         if len(ef):
             fx2 = go.Figure()
             xs = pd.to_datetime(ef.date)
@@ -87,7 +88,7 @@ if sec == "Peak temps":
             fx2.update_layout(height=320, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-.25),
                               yaxis_title="°F (weighted across the region's cities)", hovermode="x unified")
             fx2.update_xaxes(tickformat="%a %b %d", dtick=2 * 86400000, tickangle=-45)
-            st.plotly_chart(fx2, use_container_width=True)
+            st.plotly_chart(fx2, width="stretch")
             i0 = ef["extreme"].idxmax() if hot else ef["extreme"].idxmin()
             st.caption(("Daily HIGHS" if hot else "Daily LOWS") + f", EC ENS + GEFS members pooled. Most extreme single member: {ef.at[i0, 'extreme']:.0f}°F on {ef.at[i0, 'date']}. "
                        "Morning lows drive winter peak load and afternoon highs drive summer peak. Dashed line = " + ("95°F" if hot else "32°F") + ".")
@@ -101,7 +102,7 @@ if sec == "Gas freeze watch":
         bt, lows, snow, gust = D.basins()
         names = list(TR.BASINS)
         with st.expander("Freeze thresholds by basin (my default estimates, editable)"):
-            ed = st.data_editor(TR.basin_defaults(), hide_index=True, use_container_width=True, disabled=["Basin", "Confidence"], key="frz_tbl")
+            ed = st.data_editor(TR.basin_defaults(), hide_index=True, width="stretch", disabled=["Basin", "Confidence"], key="frz_tbl")
             st.caption("Onset = forecast low where freeze-offs typically start; severe = where losses typically get large. Only the Permian range is directly from published analysis "
                        "(SynMax: Midland lows of 20-35F, accelerating below 20F). The others are my estimates calibrated to Uri (2021), Elliott (2022) and Heather (2024), "
                        "and Bcf/d are rough 2025 figures. Duration, wind, ice and power outages matter as much as the number, so use this to prioritise, not to size a position.")
@@ -111,7 +112,7 @@ if sec == "Gas freeze watch":
                                   hovertemplate="%{y} %{x|%a %b %d}<br>low %{customdata:.0f}°F (%{z:+.0f} vs onset)<extra></extra>", colorbar=dict(title="Low vs onset °F")))
         hm.update_layout(height=300, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0))
         hm.update_xaxes(tickformat="%b %d", dtick=2 * 86400000, tickangle=-45)
-        st.plotly_chart(hm, use_container_width=True)
+        st.plotly_chart(hm, width="stretch")
         e_on, e_sev = TR.exposed(lows, on, bc), TR.exposed(lows, sev, bc)
         p1, p2 = int(np.nanargmax(e_on)), int(np.nanargmax(e_sev))
         k = st.columns(4)
@@ -124,9 +125,9 @@ if sec == "Gas freeze watch":
         fb.add_bar(x=pd.to_datetime(bt), y=e_sev, name="At/below severe", marker_color="#7c3aed")
         fb.update_layout(barmode="overlay", height=230, template="plotly_dark", margin=dict(l=0, r=0, t=10, b=0), yaxis_title="Bcf/d exposed", legend=dict(orientation="h", y=-.3))
         fb.update_xaxes(tickformat="%b %d", dtick=2 * 86400000, tickangle=-45)
-        st.plotly_chart(fb, use_container_width=True)
+        st.plotly_chart(fb, width="stretch")
         bs = TR.basin_summary(bt, lows, on, sev, bc, names)
-        st.dataframe(bs.style.format({"Bcf/d": "{:.1f}", "Onset °F": "{:.0f}", "Severe °F": "{:.0f}", "Coldest low": "{:.0f}"}), hide_index=True, use_container_width=True)
+        st.dataframe(bs.style.format({"Bcf/d": "{:.1f}", "Onset °F": "{:.0f}", "Severe °F": "{:.0f}", "Coldest low": "{:.0f}"}), hide_index=True, width="stretch")
         st.caption("Exposed = production in basins whose forecast low is at or below that basin's threshold that day. A deterministic forecast at one point per basin; "
                    "several days in a row at or below onset (see Longest run) is what usually produces real losses.")
     except Exception as e:
@@ -169,8 +170,8 @@ if sec == "Wind & solar":
         js = int(s7["mean"].idxmin())
         k[3].metric("Dimmest day (mean)", f"{s7.at[js, 'mean'] * 100:.0f}%", f"{s7.at[js, 'date'][5:]}", delta_color="off")
         g1, g2 = st.columns(2)
-        g1.plotly_chart(fan(wf, "Wind: daily average capacity factor", "#38bdf8", "Calmest member"), use_container_width=True)
-        g2.plotly_chart(fan(sf, "Solar: daily average capacity factor", "#facc15", "Dimmest member"), use_container_width=True)
+        g1.plotly_chart(fan(wf, "Wind: daily average capacity factor", "#38bdf8", "Calmest member"), width="stretch")
+        g2.plotly_chart(fan(sf, "Solar: daily average capacity factor", "#facc15", "Dimmest member"), width="stretch")
 
         st.subheader(f"{zone}: weather demand vs renewable supply")
         regname = Z["reg"]
@@ -192,7 +193,7 @@ if sec == "Wind & solar":
             row["Flag"] = flag
             rows.append(row)
         st.dataframe(pd.DataFrame(rows).style.format({f"Blend {M}": "{:.0f}", "Wind CF %": "{:.0f}", "Wind GW": "{:.1f}", "Solar CF %": "{:.0f}", "Solar GW": "{:.1f}"}, na_rep="n/a"),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
         st.caption("Flag = high weather demand (HDD 35+ or CDD 12+ for the day) together with a mean wind capacity factor under 20%. These cutoffs are rules of thumb. "
                    "Blend degree-days come from the latest saved snapshot for the selected weighting.")
         with st.expander("How this is built, and what to be careful about"):

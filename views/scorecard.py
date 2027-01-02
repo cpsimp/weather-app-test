@@ -26,6 +26,9 @@ k[2].metric("Minimum to move a weight", sc["min_n"], "forecast-days per model an
 st.caption("Each saved forecast day is compared with what was observed (city temperatures, converted to degree-days the same way). Lead week 1 = days 0-6 ahead. "
            "Only days that have already happened can be scored, so long leads fill in slowly.")
 
+if (T - dt.date.fromisoformat(sc["T"])).days > 1:
+    st.warning(f"Last scored on {sc['T']}. Newer forecasts are not counted yet (see Status).")
+
 sec = st.segmented_control("View", ["Model skill", "Blend weights", "Backtest"], default="Model skill", key="sc_sec", label_visibility="collapsed") or "Model skill"
 
 # ---------------------------------------------------------------- model skill
@@ -44,13 +47,13 @@ if sec == "Model skill":
     wcols = [c for c in df.columns if c.startswith("Wk")]
     df = df[df[wcols].notna().any(axis=1)]
     if metric == "Samples":
-        st.dataframe(df.style.format({c: "{:.0f}" for c in wcols}, na_rep="–"), hide_index=True, use_container_width=True)
+        st.dataframe(df.style.format({c: "{:.0f}" for c in wcols}, na_rep="–"), hide_index=True, width="stretch")
     else:
         fmt = "{:+.2f}" if metric == "Bias" else "{:.2f}"
         sty = df.style.format({c: fmt for c in wcols}, na_rep="–")
         if metric != "Bias":
             sty = sty.highlight_min(subset=wcols, color="rgba(60,170,110,.35)", axis=0)
-        st.dataframe(sty, hide_index=True, use_container_width=True)
+        st.dataframe(sty, hide_index=True, width="stretch")
     st.caption({"Mean abs error": "Average miss in degree-days per day; smaller is better. Green = best model that week.",
                 "Bias": "Forecast minus observed. Positive = the model ran too " + ("cold" if col == "hdd" else "hot") + " (too many degree-days), negative = too " + ("warm" if col == "hdd" else "cool") + ".",
                 "RMSE": "Like mean abs error but punishes big misses more.", "Samples": "Number of forecast-days behind each cell. Small samples are noisy."}[metric])
@@ -62,7 +65,7 @@ if sec == "Model skill":
             f.add_trace(go.Scatter(x=[f"Wk{w}" for w in range(1, 7)], y=ys, mode="lines+markers", name=LAB.get(mk, mk), line=dict(width=4 if mk == "blend" else 2, dash="dot" if mk == "blend" else "solid")))
     f.update_layout(template="plotly_dark", height=300, margin=dict(l=10, r=10, t=30, b=10), title=f"Mean abs error by lead week ({M}/day)", legend=dict(orientation="h", y=-0.25))
     f.update_xaxes(type="category")
-    st.plotly_chart(f, use_container_width=True)
+    st.plotly_chart(f, width="stretch")
     # plain-language read
     notes = []
     for mk, wk in stats.items():
@@ -92,7 +95,7 @@ if sec == "Blend weights":
             rows.append({"Week": f"Wk{w}", "Model": C.MODELS[mk][0], "Standard": C.WT[w][mk] / std_t * 100, "Skill-tuned": sw * 100, "Change": (sw - C.WT[w][mk] / std_t) * 100, "Samples": n_})
     wd = pd.DataFrame(rows)
     wk_sel = st.segmented_control("Week", [f"Wk{w}" for w in range(1, 7)], default="Wk1", key="sc_wk") or "Wk1"
-    st.dataframe(wd[wd.Week == wk_sel].drop(columns="Week").style.format({"Standard": "{:.0f}%", "Skill-tuned": "{:.0f}%", "Change": "{:+.0f} pts", "Samples": "{:.0f}"}), hide_index=True, use_container_width=True)
+    st.dataframe(wd[wd.Week == wk_sel].drop(columns="Week").style.format({"Standard": "{:.0f}%", "Skill-tuned": "{:.0f}%", "Change": "{:+.0f} pts", "Samples": "{:.0f}"}), hide_index=True, width="stretch")
     st.caption(f"Skill-tuned = half the standard weight plus half a weight proportional to 1 / mean-squared-error, only for models with {sc['min_n']}+ scored days that week. "
                "Until a model has enough samples its weight stays standard, so early on the two columns match.")
     # current forecast under both
@@ -109,7 +112,7 @@ if sec == "Blend weights":
                 out.append({"Period": lab, "Standard": s_, "Skill-tuned": k_, "Difference": k_ - s_})
         if out:
             st.markdown(f"**Latest forecast, total {M}**")
-            st.dataframe(pd.DataFrame(out).style.format({"Standard": "{:.0f}", "Skill-tuned": "{:.0f}", "Difference": "{:+.1f}"}), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(out).style.format({"Standard": "{:.0f}", "Skill-tuned": "{:.0f}", "Difference": "{:+.1f}"}), hide_index=True, width="stretch")
             st.caption("Use the Skill-tuned switch on Today to see the whole outlook with these weights.")
     except Exception as e:
         st.caption(f"Comparison unavailable: {str(e)[:80]}")
@@ -129,7 +132,7 @@ if sec == "Backtest":
                 s_, k_ = v["standard"][i], v["skill"][i]
                 rows.append({"Lead": f"Wk{w}", "Samples": v["n"], "Standard MAE": s_, "Skill-tuned MAE": k_, "Improvement": (s_ - k_) / s_ * 100 if s_ else None})
         if rows:
-            st.dataframe(pd.DataFrame(rows).style.format({"Samples": "{:.0f}", "Standard MAE": "{:.2f}", "Skill-tuned MAE": "{:.2f}", "Improvement": "{:+.1f}%"}, na_rep="n/a"), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(rows).style.format({"Samples": "{:.0f}", "Standard MAE": "{:.2f}", "Skill-tuned MAE": "{:.2f}", "Improvement": "{:+.1f}%"}, na_rep="n/a"), hide_index=True, width="stretch")
         sp = sc.get("split") or {}
         if sp:
             st.caption(f"Weights learned on snapshots {sp['train'][0]} to {sp['train'][1]}, scored on {sp['test'][0]} to {sp['test'][1]} (out of sample). "

@@ -103,7 +103,7 @@ if mod:
 df = pd.DataFrame(rows)
 df["Year"] = df["Year"].astype(str)
 fm = {"Match score": "{:.2f}", **{lab: "{:+.0f}" for lab in wk}, "Wk3-6": "{:+.0f}"}
-st.dataframe(df.style.format(fm, na_rep=""), hide_index=True, use_container_width=True)
+st.dataframe(df.style.format(fm, na_rep=""), hide_index=True, width="stretch")
 st.caption("Match score = weighted blend of the gaps in each ingredient, each scaled so 1 is a typical year-to-year difference (lower = closer). Models-now row covers only the weeks the blend reaches (EC 46d / GEFS / GEPS).")
 
 with st.expander("Why they matched", expanded=True):
@@ -114,7 +114,7 @@ with st.expander("Why they matched", expanded=True):
         wr.append({"Year": str(int(r.Year)), "Score": r.Score, **{AN.COMPONENT_LABEL[k]: r["comp"].get(k) for k in used}, **{n: r["feat"].get(n) for n in fn}})
     wdf = pd.DataFrame(wr)
     wf = {"Score": "{:.2f}", **{AN.COMPONENT_LABEL[k]: "{:.2f}" for k in used}, **{n: ("{:+.1f}" if ("ONI" in n or "past" in n or "fcst" in n) else "{:.1f}") for n in fn}}
-    st.dataframe(wdf.style.format(wf, na_rep=""), hide_index=True, use_container_width=True)
+    st.dataframe(wdf.style.format(wf, na_rep=""), hide_index=True, width="stretch")
     st.caption("Component columns are gaps (0 = identical to now, about 1 = a typical year-to-year difference). Feature columns are the actual values: AO / NAO / PNA means over the past window and over the forecast window, "
                "ONI for the matching month, and trailing 30-day snowfall and precipitation totals in inches.")
 
@@ -134,7 +134,7 @@ cur = np.cumsum(R["cur"].values)
 f.add_trace(go.Scatter(x=list(range(-n_obs_, n_fc)), y=cur, mode="lines", line=dict(width=5, color="#ffffff"), name="Now (obs + forecast)"))
 f.add_vline(x=0, line_dash="dot", line_color="#cfd8dc")
 f.update_layout(template="plotly_dark", height=380, margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-0.22), xaxis_title="Days from today", yaxis_title=f"Cumulative {M} anomaly")
-st.plotly_chart(f, use_container_width=True)
+st.plotly_chart(f, width="stretch")
 st.caption(f"Each line adds up daily anomalies from {n_obs_} days ago. Lines that bend upward ran {WORD[0]} than normal. The white line stops where the forecast stops; everything to its right is what the analog years did next.")
 
 # ---- bars: outcome by analog
@@ -143,7 +143,7 @@ bf.add_trace(go.Bar(x=[str(int(y)) for y in an.Year], y=an["Wk3-6"], marker_colo
 bf.add_hline(y=0, line_color="#cfd8dc")
 bf.update_layout(template="plotly_dark", height=260, margin=dict(l=10, r=10, t=30, b=10), title=f"Weeks 3-6 total anomaly by analog year ({M})", yaxis_title=f"{M} vs normal")
 bf.update_xaxes(type="category")
-st.plotly_chart(bf, use_container_width=True)
+st.plotly_chart(bf, width="stretch")
 
 st.caption("Limits: even with the extra ingredients this is regional surface weather plus a few indices (no stratosphere, MJO, sea-ice or full pressure maps). "
            "A handful of analogs is a small sample, and the climate has warmed since 1991. The spread across analogs matters more than their mean. If they disagree with each other, they aren't telling you much.")

@@ -17,12 +17,12 @@ msec = st.segmented_control("View", ["Models", "Events", "Indices"], default="Mo
 
 # ---------------- models
 if msec == "Models":
-    allm, errs, asof = D.live_models(reg, START.isoformat())
+    allm, errs, asof = D.models(reg, START.isoformat())
     models = {mk: v[mode] for mk, v in allm.items()}
     for e in errs:
         st.warning(e)
     if not models or (sel != "blend" and sel not in models):
-        st.error("No data for this selection yet. Try Refresh or another model.")
+        st.error("No data for this selection yet. Try another model, or check the Status page.")
         st.stop()
     cd, cw = (C.blend_daily(models, START), C.blend_weeks(models)) if sel == "blend" else models[sel]
     prev, pm, cur_f = None, {}, {}
@@ -30,10 +30,11 @@ if msec == "Models":
         cur_r, prv_r, rinfo = R.pair(reg, dl[cmp], mode=mode)
         cur_f = {k: (v, {}) for k, v in cur_r.items()}
         pm = {k: (v, {}) for k, v in prv_r.items()}
-        cur_s = C.blend_daily(cur_f, START) if sel == "blend" else (cur_f[sel][0] if sel in cur_f else None)
-        prev = C.blend_daily(pm, START) if sel == "blend" else (pm[sel][0] if sel in pm else None)
+        like = C.like_for_like(cur_r, prv_r, START)
+        cur_s = like[0] if sel == "blend" else (cur_f[sel][0] if sel in cur_f else None)
+        prev = (like[1] if len(like[1]) else None) if sel == "blend" else (pm[sel][0] if sel in pm else None)
         with st.expander("Which runs are compared"):
-            st.dataframe(pd.DataFrame([{"Model": C.MODELS[k][0], "Latest run": f"{v[0]:%b %d %HZ}", "Compared with": f"{v[1]:%b %d %HZ}" if v[1] else "–", "Match": v[2] or "none yet", "Cycle source": v[3]} for k, v in rinfo.items()]), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame([{"Model": C.MODELS[k][0], "Latest run": f"{v[0]:%b %d %HZ}", "Compared with": f"{v[1]:%b %d %HZ}" if v[1] else "–", "Match": v[2] or "none yet", "Cycle source": v[3]} for k, v in rinfo.items()]), hide_index=True, width="stretch")
     nm = D.norm(reg, mode)
     st.caption(f"{reg} · {C.MODES[mode]} · {'Blend' if sel == 'blend' else C.MODELS[sel][0]} · data {asof} · compare: {cmp}")
 
@@ -67,10 +68,10 @@ if msec == "Models":
             ys = [nm.get(d[5:], [None] * 4)[(0 if hdd else 1) + 2 * i] for d in cd.index]
             fig.add_scatter(x=cd.index, y=ys, name=nmx + " norm", line=dict(color=col, dash="dot"))
     fig.update_layout(height=340, margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h"), template="plotly_dark")
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
     st.subheader(f"Weekly {M}")
-    st.dataframe(wk.style.format({c: "{:+.1f}" for c in ["Δ run", "Δ 30Y", "Δ 10Y"]} | {M: "{:.1f}", "P10": "{:.0f}", "P90": "{:.0f}", "Tail %": "{:.0f}"}, na_rep="–"), hide_index=True, use_container_width=True)
+    st.dataframe(wk.style.format({c: "{:+.1f}" for c in ["Δ run", "Δ 30Y", "Δ 10Y"]} | {M: "{:.1f}", "P10": "{:.0f}", "P90": "{:.0f}", "Tail %": "{:.0f}"}, na_rep="–"), hide_index=True, width="stretch")
 
     st.subheader(f"Models by week ({M}); blue = colder than blend, orange = milder")
     bl, grid = C.blend_weeks(models), []
@@ -91,7 +92,7 @@ if msec == "Models":
             s = 0 if pd.isna(v) or pd.isna(b) else (v - b) * (1 if hdd else -1)
             out.append("color:#38bdf8" if s > 0.5 else "color:#fb923c" if s < -0.5 else "")
         return out
-    st.dataframe(gdf.style.apply(paint, subset=wc).format("{:.1f}", subset=wc + (["Δ run Wk1-5"] if "Δ run Wk1-5" in gdf else []), na_rep="–"), hide_index=True, use_container_width=True)
+    st.dataframe(gdf.style.apply(paint, subset=wc).format("{:.1f}", subset=wc + (["Δ run Wk1-5"] if "Δ run Wk1-5" in gdf else []), na_rep="–"), hide_index=True, width="stretch")
 
     with st.expander("Load impact (set your own sensitivities)"):
         c1, c2 = st.columns(2)
@@ -110,13 +111,13 @@ if msec == "Events":
     fx, al_ = D.events(reg)
     st.subheader(f"{reg}: active NWS alerts")
     if al_:
-        st.dataframe(pd.DataFrame(al_), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(al_), hide_index=True, width="stretch")
     else:
         st.info("No active warnings of interest.")
     st.subheader("16-day model risk days (worst city in region)")
     fl = C.flag_days(fx)
     if len(fl):
-        st.dataframe(fl, hide_index=True, use_container_width=True)
+        st.dataframe(fl, hide_index=True, width="stretch")
     else:
         st.info("None flagged.")
     st.caption("Flags: snow ≥3 in, low ≤15F, high ≥95F, gust ≥45 mph, rain ≥2 in. Source: Open-Meteo, NWS.")
@@ -128,7 +129,7 @@ if msec == "Events":
         except Exception:
             ov.append({"Region": r, "Risk days": None, "NWS alert types": None})
     st.subheader("All regions")
-    st.dataframe(pd.DataFrame(ov), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(ov), hide_index=True, width="stretch")
 
 # ---------------- indices
 if msec == "Indices":
@@ -148,7 +149,7 @@ if msec == "Indices":
         fg.add_scatter(x=pd.concat([obs.iloc[-1:], fc]).index, y=pd.concat([obs.iloc[-1:], fc]).values, name="GFS fcst", line=dict(color="#fb923c", dash="dash"))
         fg.add_hline(y=0, line_color="#475569")
         fg.update_layout(height=220, margin=dict(l=0, r=0, t=0, b=0), template="plotly_dark", showlegend=False)
-        st.plotly_chart(fg, use_container_width=True)
+        st.plotly_chart(fg, width="stretch")
     if oni:
         st.metric(f"ENSO (ONI {oni[0]})", f"{oni[1]:+.1f}", "El Niño" if oni[1] >= .5 else "La Niña" if oni[1] <= -.5 else "Neutral", delta_color="off")
     st.caption("CPC daily teleconnections. East-US read: PNA+ / NAO- / AO- = colder East. MJO and EPO not included.")

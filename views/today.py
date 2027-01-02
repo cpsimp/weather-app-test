@@ -39,13 +39,14 @@ except Exception:
 mm, bl = D.snap_models(snaps[-1], reg, mode)
 sc = D.score()
 skill = False
+b1, b2 = st.columns([1, 2])
 if sc and sc.get("weights"):
-    skill = (st.segmented_control("Blend weights", ["Standard", "Skill-tuned"], default="Standard", key="td_bw", help="Skill-tuned shifts weight toward the models that have verified best recently (see the Scorecard page).") or "Standard") == "Skill-tuned"
+    skill = (b2.segmented_control("Blend weights", ["Standard", "Skill-tuned"], default="Standard", key="td_bw", help="Skill-tuned shifts weight toward the models that have verified best recently (see the Scorecard page).") or "Standard") == "Skill-tuned"
 if skill:
     bl = SC.blend_w(mm, D.snap_start(snaps[-1]), sc["weights"][mode][reg])
 bl = bl[bl.index >= Ti]
 nm = D.norm(reg, mode)
-hrs = st.segmented_control("Compare latest run with the run from", ["12h", "24h"], default="24h", key="td_h") or "24h"
+hrs = b1.segmented_control("Compare latest run with the run from", ["12h", "24h"], default="24h", key="td_h") or "24h"
 H = int(hrs[:-1])
 try:
     dsk = D.desk(mode, col, H)
@@ -63,6 +64,28 @@ if len(bl) < 7:
     st.info("Latest snapshot has too few forecast days for this region.")
 else:
     d7, d814, d1528 = list(bl.index[:7]), list(bl.index[7:14]), list(bl.index[14:28])
+    row = dsk[dsk.Region == reg].iloc[0] if dsk is not None and len(dsk) and (dsk.Region == reg).any() else None
+
+    def versus(ds):
+        """'12 HDD (4%) milder than normal' for these days, or None without normals."""
+        n_ = nsum(nm, ds)
+        if n_ is None:
+            return None
+        d = float(bl.loc[ds, col].sum()) - n_
+        if abs(d) < 0.5:
+            return "close to normal"
+        return f"{abs(d):.0f} {M}" + (f" ({abs(d) / n_ * 100:.0f}%)" if n_ >= 20 else "") + f" {WORD[0] if d > 0 else WORD[1]} than normal"
+
+    say = [f"{lab} {versus(ds)}" for lab, ds in (("the next 7 days look", d7), ("days 8-14 look", d814)) if len(ds) == 7 and versus(ds)]
+    if say:
+        txt = f"**{' and '.join(say).capitalize().replace(M.lower(), M)}.**"
+        if row is not None and not pd.isna(row[chg]):
+            read = row["Read"].replace(f" vs {H}h run", "")
+            txt += f" Since the run {H}h earlier: {read[0].lower() + read[1:]}."
+        st.markdown(txt)
+    gone = [C.MODELS[mk][0] for mk in C.MODELS if mk not in mm]
+    if gone:
+        st.caption(f"⚠️ {', '.join(gone)} missing from the latest snapshot for {reg}, so the blend leans on the other models.")
     k = st.columns(5)
     for c, lab, ds in ((k[0], "Next 7d", d7), (k[1], "Days 8-14", d814), (k[2], "Days 15-28", d1528)):
         if len(ds) >= (7 if lab != "Days 15-28" else 5):
@@ -70,15 +93,13 @@ else:
             c.metric(f"{lab} {M}", f"{tot:.0f}", None if n30 is None else f"{tot - n30:+.0f} vs 30Y", delta_color="off")
         else:
             c.metric(f"{lab} {M}", "n/a")
-    row = dsk[dsk.Region == reg].iloc[0] if dsk is not None and len(dsk) and (dsk.Region == reg).any() else None
     if row is not None and not pd.isna(row[chg]):
-        k[3].metric(f"Change vs {H}h run", f"{row[chg]:+.0f} DD", WORD[0] if row[chg] > 0 else WORD[1] if row[chg] < 0 else "flat", delta_color="off")
+        k[3].metric(f"Change vs {H}h run", f"{row[chg]:+.0f} DD", WORD[0] if row[chg] > 0 else WORD[1] if row[chg] < 0 else "flat", delta_color="off", delta_arrow="off")
     else:
         k[3].metric(f"Change vs {H}h run", "n/a")
     if row is not None:
         tot = int(row[up_w] + row[dn_w] + row["Flat"])
-        k[4].metric("Model consensus", f"{int(row[up_w])} {up_w.split()[1]}" if tot else "n/a", f"{int(row[dn_w])} {dn_w.split()[1]}, {int(row['Flat'])} flat of {tot}" if tot else None, delta_color="off")
-        st.caption(f"{row['Read']}")
+        k[4].metric("Model consensus", f"{int(row[up_w])} {up_w.split()[1]}" if tot else "n/a", f"{int(row[dn_w])} {dn_w.split()[1]}, {int(row['Flat'])} flat of {tot}" if tot else None, delta_color="off", delta_arrow="off")
     else:
         k[4].metric("Model consensus", "n/a")
 
@@ -95,7 +116,7 @@ else:
     fig.update_layout(template="plotly_dark", height=300, margin=dict(l=10, r=10, t=30, b=10), title=f"Daily {M}: blend vs 30Y normal",
                       legend=dict(orientation="h", y=-0.35), yaxis_title=f"{M}/day")
     fig.update_xaxes(type="category", tickangle=-60)
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
     # weekly table
     wr = []
@@ -113,7 +134,7 @@ else:
     if wr:
         wdf = pd.DataFrame(wr)
         fm = {M: "{:.0f}", "Normal 30Y": "{:.0f}", "Normal 10Y": "{:.0f}", "vs 30Y": "{:+.0f}", "vs 10Y": "{:+.0f}"}
-        st.dataframe(wdf.style.format(fm, na_rep="n/a"), hide_index=True, use_container_width=True)
+        st.dataframe(wdf.style.format(fm, na_rep="n/a"), hide_index=True, width="stretch")
         st.caption(f"Positive vs normal means {WORD[0]} than normal. Weeks with fewer than 7 days are partial; their normals cover the same days.")
 
     # ---- model spread
@@ -136,7 +157,7 @@ else:
             if v is not None and not pd.isna(v) and abs(v) > 1.5 * sd:
                 mdf.at[i, "Flag"] = f"outlier ({WORD[0]})" if v > 0 else f"outlier ({WORD[1]})"
     fm = {"Next 7d": "{:.0f}", "Days 1-14": "{:.0f}", "Next 7d vs blend": "{:+.0f}", "Days 1-14 vs blend": "{:+.0f}"}
-    st.dataframe(mdf.style.format(fm, na_rep="n/a"), hide_index=True, use_container_width=True)
+    st.dataframe(mdf.style.format(fm, na_rep="n/a"), hide_index=True, width="stretch")
     if mdf["Days 1-14"].notna().sum() >= 2:
         st.caption(f"Model range for days 1-14: {mdf['Days 1-14'].min():.0f} to {mdf['Days 1-14'].max():.0f} {M} (blend {bl.loc[d14, col].sum():.0f}). Short-range models (ICON, UKMO) only cover 7 days.")
 
@@ -159,7 +180,7 @@ else:
             f2.update_layout(template="plotly_dark", height=230, margin=dict(l=10, r=10, t=35, b=10), title=f"Total {M}: {ttl}", yaxis_title=f"{M}", showlegend=False)
             f2.update_xaxes(type="category", tickangle=-60, nticks=8)
             f2.update_yaxes(range=[hf[ycol].min() - 3, hf[ycol].max() + 3])
-            st.plotly_chart(f2, use_container_width=True)
+            st.plotly_chart(f2, width="stretch")
         st.caption(f"Each point is one saved run's total {M} for the SAME calendar days, so a rising line means forecasts keep trending {WORD[0]}.")
 
 # ================================================================ all regions
@@ -167,7 +188,7 @@ st.subheader("All regions")
 if dsk is not None and len(dsk):
     fm = {c: "{:+.0f}" for c in dsk.columns if c.startswith("vs") or c.startswith("Δ")} | {"Next 14d": "{:.0f}"}
     hi = lambda r: ["background-color: rgba(76,155,232,.18)" if r["Region"] == reg else "" for _ in r]
-    st.dataframe(dsk.style.format(fm, na_rep="n/a").apply(hi, axis=1), hide_index=True, use_container_width=True)
+    st.dataframe(dsk.style.format(fm, na_rep="n/a").apply(hi, axis=1), hide_index=True, width="stretch")
     mv = dsk.dropna(subset=[chg])
     if len(mv):
         top = mv.loc[mv[chg].abs().idxmax()]
@@ -200,7 +221,7 @@ if sec == "Odds":
         if rows:
             df = pd.DataFrame(rows)
             fm = {"P10": "{:.0f}", "P50": "{:.0f}", "P90": "{:.0f}", "30Y normal": "{:.0f}", f"Chance {WORD[0]} than 30Y": "{:.0f}%"}
-            st.dataframe(df.style.format(fm, na_rep="n/a"), hide_index=True, use_container_width=True)
+            st.dataframe(df.style.format(fm, na_rep="n/a"), hide_index=True, width="stretch")
             st.caption(f"Pooled ensemble members (each model equal weight) of total {M} for each period. Pick any threshold on Trader tools > Odds.")
         else:
             st.info("Ensemble data unavailable right now.")
@@ -227,7 +248,7 @@ elif sec == "Peak temps":
             f3.add_trace(go.Scatter(x=x, y=ef["mean"], mode="lines+markers", name="Mean"))
             f3.add_hline(y=95 if hot else 32, line_dash="dash", line_color="#cfd8dc")
             f3.update_layout(template="plotly_dark", height=280, margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-0.25), yaxis_title="°F")
-            st.plotly_chart(f3, use_container_width=True)
+            st.plotly_chart(f3, width="stretch")
             st.caption(("Daily HIGHS" if hot else "Daily LOWS") + ", EC ENS + GEFS members. " + ("Afternoon highs drive summer peak load." if hot else "Morning lows drive winter peak load.") + f" Dashed line = {95 if hot else 32}°F.")
     except Exception as e:
         st.caption(f"Unavailable: {str(e)[:90]}")
@@ -240,13 +261,13 @@ elif sec == "Events & alerts":
         with c1:
             st.markdown("**Flagged days (next 16)**")
             if len(fl):
-                st.dataframe(fl, hide_index=True, use_container_width=True)
+                st.dataframe(fl, hide_index=True, width="stretch")
             else:
                 st.caption("No snow, extreme temperature, wind or heavy-rain days flagged.")
         with c2:
             st.markdown("**Active NWS alerts**")
             if alr:
-                st.dataframe(pd.DataFrame(alr), hide_index=True, use_container_width=True)
+                st.dataframe(pd.DataFrame(alr), hide_index=True, width="stretch")
             else:
                 st.caption("None of the tracked alert types are active (or the NWS feed is unavailable).")
         st.caption("Flags use the most extreme city in the region. Full table on Models > Events.")
@@ -269,7 +290,7 @@ else:
         if oni:
             k[3].metric(f"ENSO (ONI {oni[0]})", f"{oni[1]:+.1f}", "El Niño" if oni[1] >= .5 else "La Niña" if oni[1] <= -.5 else "Neutral", delta_color="off")
         if rows:
-            st.dataframe(pd.DataFrame(rows).style.format({"Latest": "{:+.1f}", "In ~16 days": "{:+.1f}", "Trend": "{:+.1f}"}), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(rows).style.format({"Latest": "{:+.1f}", "In ~16 days": "{:+.1f}", "Trend": "{:+.1f}"}), hide_index=True, width="stretch")
         st.caption("CPC GFS-based daily teleconnection indices (observed, then latest forecast). Rules of thumb for winter in the eastern US; weaker in summer. Charts on Models > Indices.")
     except Exception as e:
         st.caption(f"Unavailable: {str(e)[:90]}")
@@ -289,7 +310,7 @@ with c1:
         pf = TR.period_frame(per, bd, act, D.norm("ConUS Gas", mode), T, col)
         if len(pf):
             show = pf[["Period", "Total"] + [c for c in ("vs 30Y",) if c in pf.columns]]
-            st.dataframe(show.style.format({"Total": "{:.0f}", "vs 30Y": "{:+.0f}"}, na_rep="–"), hide_index=True, use_container_width=True)
+            st.dataframe(show.style.format({"Total": "{:.0f}", "vs 30Y": "{:+.0f}"}, na_rep="–"), hide_index=True, width="stretch")
             st.caption(f"{M} by EIA storage week (Sat-Fri). More detail on Trader tools.")
     except Exception as e:
         st.caption(f"Unavailable: {str(e)[:70]}")
